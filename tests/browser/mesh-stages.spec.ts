@@ -238,7 +238,7 @@ test('recommended repairs weld a duplicated seam and report each stage', async (
   await expect(page.getByRole('button', { name: 'Add recommended repairs' })).toHaveCount(0);
 });
 
-test('self-intersection regions are listed, can be left unchanged and re-run', async ({ page }) => {
+test('self-intersection regions are listed and leaving one re-runs at once', async ({ page }) => {
   await ready(page);
   // Two parallel 10 × 10 sheets 10 mm apart; the top centre vertex dips through the bottom.
   const obj = sheetsObj(10, [0, 10], (lines) => {
@@ -265,13 +265,10 @@ test('self-intersection regions are listed, can be left unchanged and re-run', a
     'Intersecting pairs after: 0 pairs'
   );
   await regions.getByRole('button', { name: 'Show region 2' }).click();
+  // A per-item choice runs the stages again without Run stages.
   await regions.getByLabel('Repair region 1').uncheck();
-  await expect(page.getByTestId('stage-state')).toContainText('stale');
-  await stages.getByRole('button', { name: 'Run stages' }).click();
-  await expect(page.getByTestId('stage-state')).toContainText('recorded result', {
-    timeout: 30_000,
-  });
-  await expect(regions).toContainText('left unchanged');
+  await expect(regions).toContainText('left unchanged', { timeout: 30_000 });
+  await expect(page.getByTestId('stage-state')).toContainText('recorded result');
 });
 
 test('holes are classified by the knit scale, listed and can be kept open', async ({ page }) => {
@@ -296,15 +293,60 @@ test('holes are classified by the knit scale, listed and can be kept open', asyn
   await expect(holes).toContainText('fill suggested · filled');
   await expect(page.getByTestId('stage-holes')).toContainText('Holes filled: 1 loops');
   await holes.getByRole('checkbox', { checked: true }).uncheck();
+  await expect(page.getByTestId('stage-holes')).toContainText('Holes filled: 0 loops', {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId('stage-state')).toContainText('recorded result');
+  // Clearing the knit scale changes the recipe of a gauge-dependent stage.
+  await stages.getByLabel('Knit scale (mm)').fill('');
   await expect(page.getByTestId('stage-state')).toContainText('stale');
+});
+
+test('clicking a 3D marker opens the item and applies its fix choice', async ({ page }) => {
+  await ready(page);
+  // Two 20 mm triangles meeting only at the bounding-box centre (synthetic non-manifold spot).
+  const obj = ['v 0 0 0', 'v 20 0 0', 'v 0 20 0', 'v -20 0 0', 'v 0 -20 0', 'f 1 2 3', 'f 1 4 5'];
+  await importText(page, 'bowtie.obj', obj.join('\n'));
+  const stages = page.getByTestId('mesh-stages');
+  await expect(page.getByTestId('next-step')).toContainText('Add recommended repairs');
+  await stages
+    .getByLabel('Stage to add')
+    .selectOption({ label: 'Cut and stitch non-manifold elements' });
+  await stages.getByRole('button', { name: 'Add stage' }).click();
   await stages.getByRole('button', { name: 'Run stages' }).click();
   await expect(page.getByTestId('stage-state')).toContainText('recorded result', {
     timeout: 30_000,
   });
-  await expect(page.getByTestId('stage-holes')).toContainText('Holes filled: 0 loops');
-  // Clearing the knit scale changes the recipe of a gauge-dependent stage.
-  await stages.getByLabel('Knit scale (mm)').fill('');
-  await expect(page.getByTestId('stage-state')).toContainText('stale');
+  const spots = page.getByTestId('spots-nonmanifold');
+  await expect(spots).toContainText('1: 1 non-manifold vertex · cut');
+  await expect(page.getByTestId('next-step')).toContainText('set the knit scale');
+  // The spot's marker sits at the bounding-box centre, which the viewer keeps at the canvas centre.
+  const box = (await page.locator('[data-testid="surface-viewer"] canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('.canvas-footer')).toContainText(
+    'Non-manifold spot 1 · click to choose its fix'
+  );
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const popover = page.getByTestId('item-popover');
+  await expect(popover).toContainText('Non-manifold spot 1');
+  await expect(popover).toContainText('1 non-manifold vertex');
+  await expect(popover).toContainText('Last run: cut');
+  await expect(popover.getByRole('button', { name: 'Cut' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await popover.getByRole('button', { name: 'Leave unchanged' }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(spots).toContainText('left unchanged', { timeout: 30_000 });
+  await expect(spots.getByLabel('Cut spot 1')).not.toBeChecked();
+  await expect(page.getByTestId('stage-nonmanifold')).toContainText(
+    'Non-manifold vertices after: 1 vertices'
+  );
+  // Escape closes the popover without a change.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(popover).toContainText('Last run: left unchanged');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
 });
 
 /** Synthetic closed latitude–longitude sphere, radius 50 mm, outward winding. */

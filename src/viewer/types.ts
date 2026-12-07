@@ -90,6 +90,10 @@ export interface SurfaceViewerProps {
     segments: { positions: number[]; color: string }[];
     points: { positions: number[]; color: string }[];
   } | null;
+  /** Mesh-stage items with a fix choice, in centered meters (display and picking only). */
+  itemMarkers?: readonly { position: Vec3; color: string; label: string }[] | null;
+  /** A click on an item marker: its index in `itemMarkers` and the click in canvas pixels. */
+  onItemPick?: (index: number, at: { x: number; y: number }) => void;
   cutEdgeIds?: readonly string[];
   pickCutEdge?: boolean;
   onCutEdgePick?: (edgeId: string) => void;

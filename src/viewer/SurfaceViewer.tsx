@@ -649,6 +649,25 @@ export default function SurfaceViewer(props: SurfaceViewerProps) {
       }
       current.current.onSelect(null);
     };
+    // Nearest item marker within 14 px of the pointer (markers are drawn on top of the surface).
+    const itemAt = (event: PointerEvent): number => {
+      const markers = current.current.itemMarkers;
+      if (!markers?.length || !current.current.onItemPick) return -1;
+      const rect = canvas.getBoundingClientRect(),
+        v = new THREE.Vector3();
+      let best = -1,
+        bestDistance = 14;
+      markers.forEach((marker, i) => {
+        v.set(...marker.position).project(camera);
+        if (v.z > 1) return;
+        const distance = Math.hypot(
+          ((v.x + 1) * rect.width) / 2 + rect.left - event.clientX,
+          ((-v.y + 1) * rect.height) / 2 + rect.top - event.clientY
+        );
+        if (distance < bestDistance) [best, bestDistance] = [i, distance];
+      });
+      return best;
+    };
     const down = (event: PointerEvent) => {
       if (event.button !== 0) return;
       if (current.current.graphEdit) {
@@ -713,6 +732,15 @@ export default function SurfaceViewer(props: SurfaceViewerProps) {
         }
         return;
       }
+      const item = itemAt(event);
+      if (item >= 0) {
+        const rect = canvas.getBoundingClientRect();
+        current.current.onItemPick?.(item, {
+          x: event.clientX - rect.left,
+          y: event.clientY - rect.top,
+        });
+        return;
+      }
       if (current.current.options.mode === 'select' && current.current.shapeOverlay) {
         pick(event);
         let nearest: { index: number; distance: number } | null = null;
@@ -759,6 +787,13 @@ export default function SurfaceViewer(props: SurfaceViewerProps) {
       }
       if (activePointer === event.pointerId) {
         addSample(event);
+        return;
+      }
+      const item = itemAt(event);
+      if (item >= 0) {
+        current.current.onHover?.(
+          `${current.current.itemMarkers![item].label} · click to choose its fix`
+        );
         return;
       }
       const sample = pick(event);
@@ -1254,12 +1289,28 @@ export default function SurfaceViewer(props: SurfaceViewerProps) {
       for (const material of materials) material.transparent = true;
       object.renderOrder = 5;
     });
+    // Item markers: a dark ring under a coloured dot, drawn over the surface so none hides.
+    if (props.itemMarkers?.length) {
+      const positions = props.itemMarkers.flatMap((m) => m.position),
+        colour = new THREE.Color(),
+        colors = props.itemMarkers.flatMap((m) => colour.set(m.color).toArray());
+      pointsObject(state.selectionGroup, positions, '#0b0b0b', 15);
+      pointsObject(state.selectionGroup, positions, '#ffffff', 10, colors);
+      const [ring, dot] = state.selectionGroup.children.slice(-2) as THREE.Points[];
+      [ring, dot].forEach((object, i) => {
+        const material = object.material as THREE.PointsMaterial;
+        material.depthTest = false;
+        material.transparent = true;
+        object.renderOrder = 6 + i;
+      });
+    }
     state.draw();
   }, [
     ready,
     props.graph,
     props.selection,
     props.marker,
+    props.itemMarkers,
     props.surface,
     props.shapeOverlay,
     props.options.background,

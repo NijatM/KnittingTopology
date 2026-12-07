@@ -66,7 +66,9 @@ import { createCitationRecord, SOFTWARE_CITATION } from '../adapters/citations';
 import { referencesBibtex, relevantReferenceIds } from '../learning/citations';
 import ImportControls from '../import/ImportControls';
 import MeshInspector from '../import/MeshInspector';
-import MeshStagesPanel from '../import/MeshStagesPanel';
+import MeshStagesPanel, { type MeshStageActions } from '../import/MeshStagesPanel';
+import StageItemPopover from '../import/StageItemPopover';
+import { ITEM_TEXT, lastRunSummaries, stageItems } from '../import/stage-items';
 import { chartMadeByStage } from '../mesh/stages';
 import { buildDefectOverlay, type DefectLayer } from '../import/defect-overlay';
 import { seedMeshReport, useMeshReport } from '../import/useMeshReport';
@@ -98,6 +100,8 @@ import { KnitVariant, knitCompareNote } from './knit/KnitVariant';
 import { knitSnapshot, type KnitSnapshot } from '../knit/compare';
 
 const SurfaceViewer = lazy(() => import('../viewer/SurfaceViewer'));
+/** Display cap for 3D fix markers; the stages panel lists every item. */
+const MAX_ITEM_MARKERS = 5_000;
 const SURFACES: { key: AnalyticSurfaceKind; name: string; caption: string }[] = [
   { key: 'plane', name: 'Plane', caption: 'Open / flat' },
   { key: 'cube', name: 'Cube', caption: 'Closed / creased' },
@@ -353,6 +357,27 @@ export default function App() {
   const [stageMarker, setStageMarker] = useState<{ mesh: unknown; point: Vec3 } | null>(null);
   const stagePoint =
     stageMarker && stageMarker.mesh === project.surface.mesh ? stageMarker.point : null;
+  // Items of the last stage run with a fix choice; the popover belongs to one current mesh.
+  const stageActions = useRef<MeshStageActions>(null);
+  const fixItems = useMemo(
+    () =>
+      project.surface.kind === 'mesh' && project.surface.mesh && project.surface.meshStages
+        ? stageItems(
+            project.surface.meshStages.stages,
+            lastRunSummaries.get(project.surface.mesh)
+          ).slice(0, MAX_ITEM_MARKERS)
+        : [],
+    [project.surface]
+  );
+  const [itemPopover, setItemPopover] = useState<{
+    mesh: unknown;
+    index: number;
+    at: { x: number; y: number };
+  } | null>(null);
+  const openItem =
+    itemPopover && itemPopover.mesh === project.surface.mesh
+      ? fixItems[itemPopover.index]
+      : undefined;
   const defectOverlay = useMemo(
     () =>
       project.surface.kind === 'mesh' &&
@@ -747,6 +772,16 @@ export default function App() {
     commit({ ...projectRef.current, knit: { ...knitSettingsOf(projectRef.current), cut } });
   const cutJob = useCutPlan(project.surface, project.graph, knitSettings.cut, changeCut);
   const showProgram = knitOpen && knitAvailable(project.surface);
+  const itemMarkers = useMemo(() => {
+    const mesh = project.surface.mesh;
+    return fixItems.length && !showProgram && mesh
+      ? fixItems.map((item) => ({
+          position: item.center.map((c, k) => c - mesh.source.centerMeters[k]) as Vec3,
+          color: ITEM_TEXT[item.kind].color,
+          label: `${ITEM_TEXT[item.kind].noun} ${item.index + 1}`,
+        }))
+      : null;
+  }, [fixItems, showProgram, project.surface.mesh]);
   const cutEdgeIds = cutJob.matches ? knitSettings.cut?.edgeIds : undefined;
   const acceptKnitGraph = useCallback(
     (graph: KnitGraphStages, patch?: number) =>
@@ -1168,6 +1203,7 @@ export default function App() {
                 setStageMarker(point ? { mesh: project.surface.mesh, point } : null)
               }
               swatchScaleM={swatchScale(swatches)}
+              actions={stageActions}
             />
           )}
           {!inspectionOnly && (
@@ -1583,6 +1619,10 @@ export default function App() {
                 knitInspection={inspectingKnit && !!knitProgram?.shape}
                 selection={knitHoverSelection ?? selection}
                 marker={knitMarker ?? stagePoint}
+                itemMarkers={itemMarkers}
+                onItemPick={(index, at) =>
+                  setItemPopover({ mesh: project.surface.mesh, index, at })
+                }
                 cutEdgeIds={cutEdgeIds}
                 pickCutEdge={cutJob.closed && pickingCutEdge}
                 onCutEdgePick={(id) => {
@@ -1639,6 +1679,17 @@ export default function App() {
                 onError={viewerError}
               />
             </Suspense>
+            {openItem && (
+              <StageItemPopover
+                item={openItem}
+                at={itemPopover!.at}
+                onClose={() => setItemPopover(null)}
+                onChoose={(fix) => {
+                  setItemPopover(null);
+                  stageActions.current?.choose(openItem, fix);
+                }}
+              />
+            )}
             <div className="canvas-heading">
               <span className="eyebrow">
                 {imported

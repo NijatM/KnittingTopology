@@ -28,6 +28,8 @@ import {
   repairSelfIntersections,
   sewCracks,
   weldVertices,
+  type NonManifoldSpot,
+  type PieceReport,
   type RepairRegion,
 } from './repair';
 
@@ -91,6 +93,8 @@ export interface ParameterSpec {
   integer?: boolean;
   /** Display units: 'mm' values are stored in meters and shown in millimeters. */
   units?: 'mm' | '%';
+  /** Index lists only: may be absent (treated as empty), so earlier recipes keep their signature. */
+  optional?: boolean;
 }
 export interface StageMeasure {
   label: string;
@@ -110,6 +114,10 @@ export interface StageSummary {
   regions?: RepairRegion[];
   /** Boundary loops in stage-input order with world-meter centres (hole stage). */
   holes?: HoleReport[];
+  /** Vertex-connected pieces in stage-input order with world-meter centres (components stage). */
+  pieces?: PieceReport[];
+  /** Non-manifold spots in stage-input order with world-meter centres (non-manifold stage). */
+  spots?: NonManifoldSpot[];
   chart?: ChartSummary;
 }
 /** Chart stage choices as used, with world-meter points, for review and editing. */
@@ -131,6 +139,8 @@ interface StageOutput {
   notes: string[];
   regions?: RepairRegion[];
   holes?: HoleReport[];
+  pieces?: PieceReport[];
+  spots?: NonManifoldSpot[];
   chart?: ChartSummary;
 }
 /** Chain-level settings shared by stages. */
@@ -152,6 +162,17 @@ interface StageDefinition {
     context?: GenerationContext,
     environment?: StageEnvironment
   ): StageOutput;
+}
+
+/** Report items with centres moved from the stage input's centered frame to world meters. */
+function worldCenters<T extends { center: [number, number, number] }>(
+  mesh: ImportedMeshData,
+  items: T[]
+): T[] {
+  return items.map((item) => ({
+    ...item,
+    center: item.center.map((c, k) => c + mesh.source.centerMeters[k]) as Vec3,
+  }));
 }
 
 /** Translate the bounding-box midpoint to zero (two passes, as on import) and keep placement. */
@@ -329,12 +350,12 @@ const nonmanifold: StageDefinition = {
   kind: 'nonmanifold',
   label: 'Cut and stitch non-manifold elements',
   description:
-    'Around edges with more than two triangles, keeps angular neighbours paired (consistent winding first, then the flattest continuation) and gives every other fan its own vertex copies; also separates triangles meeting only at a vertex. Positions do not move.',
+    'Around edges with more than two triangles, keeps angular neighbours paired (consistent winding first, then the flattest continuation) and gives every other fan its own vertex copies; also separates triangles meeting only at a vertex. Positions do not move. Untick a spot to leave it unchanged.',
   methodVersion: 'nonmanifold-cut-stitch/v1',
-  params: {},
+  params: { leave: { label: 'Spots left unchanged', type: 'indices', optional: true } },
   defaults: () => ({}),
-  run(mesh) {
-    const r = cutNonManifold(input(mesh));
+  run(mesh, params) {
+    const r = cutNonManifold(input(mesh), (params.leave as number[] | undefined) ?? []);
     return {
       mesh: repaired(mesh, r.mesh),
       measures: [
@@ -353,6 +374,7 @@ const nonmanifold: StageDefinition = {
         },
       ],
       notes: [],
+      spots: worldCenters(mesh, r.spots),
     };
   },
 };
@@ -384,14 +406,19 @@ const components: StageDefinition = {
   kind: 'components',
   label: 'Remove small components',
   description:
-    'Removes vertex-connected pieces whose area is below the given share of the total area; the largest piece always stays.',
+    'Removes vertex-connected pieces whose area is below the given share of the total area; the largest piece always stays. Tick or untick a piece to remove or keep it.',
   methodVersion: 'components-area-fraction/v1',
   params: {
     minAreaPercent: { label: 'Minimum share of total area', min: 0, max: 100, units: '%' },
+    remove: { label: 'Pieces to remove', type: 'indices', optional: true },
+    keep: { label: 'Pieces to keep', type: 'indices', optional: true },
   },
   defaults: () => ({ minAreaPercent: 1 }),
   run(mesh, params) {
-    const r = removeSmallComponents(input(mesh), (params.minAreaPercent as number) / 100);
+    const r = removeSmallComponents(input(mesh), (params.minAreaPercent as number) / 100, {
+      remove: (params.remove as number[] | undefined) ?? [],
+      keep: (params.keep as number[] | undefined) ?? [],
+    });
     return {
       mesh: repaired(mesh, r.mesh),
       measures: [
@@ -401,6 +428,7 @@ const components: StageDefinition = {
         { label: 'Pieces kept', value: r.keptComponents, units: 'pieces' },
       ],
       notes: [],
+      pieces: worldCenters(mesh, r.pieces),
     };
   },
 };
@@ -581,7 +609,7 @@ const holes: StageDefinition = {
   kind: 'holes',
   label: 'Fill holes',
   description:
-    'Measures every boundary loop. Loops whose diameter (largest distance between two loop vertices) is below the multiplier times the knit scale are suggested for filling; larger loops stay open. Tick or untick any hole to override, then run again. Filling uses the Liepa (2003) method; a patch that would cross the surface or another patch is not applied.',
+    'Measures every boundary loop. Loops whose diameter (largest distance between two loop vertices) is below the multiplier times the knit scale are suggested for filling; larger loops stay open. Tick or untick any hole to override; the stages run again at once. Filling uses the Liepa (2003) method; a patch that would cross the surface or another patch is not applied.',
   methodVersion: 'holes-liepa/v1',
   usesKnitScale: true,
   params: {
@@ -954,14 +982,22 @@ export function validateStage(value: unknown): MeshStage {
   if (!input.params || typeof input.params !== 'object')
     return fail('stage parameters are required');
   const params = input.params as Record<string, unknown>,
-    keys = Object.keys(definition.params);
-  if (Object.keys(params).length !== keys.length || keys.some((k) => !Object.hasOwn(params, k)))
-    return fail(`${definition.kind} parameters must be exactly ${keys.join(', ')}`);
+    keys = Object.keys(definition.params),
+    required = keys.filter((k) => !definition.params[k].optional),
+    optional = keys.filter((k) => definition.params[k].optional);
+  if (
+    Object.keys(params).some((k) => !keys.includes(k)) ||
+    required.some((k) => !Object.hasOwn(params, k))
+  )
+    return fail(
+      `${definition.kind} parameters must be exactly ${required.join(', ')}${optional.length ? `, optionally with ${optional.join(', ')}` : ''}`
+    );
   const out: Params = {};
   for (const key of keys) {
     const spec = definition.params[key],
       v = params[key],
       where = `${definition.kind}.${key}`;
+    if (spec.optional && !Object.hasOwn(params, key)) continue;
     if (spec.type === 'boolean') {
       if (typeof v !== 'boolean') return fail(`${where} must be true or false`);
       out[key] = v;
@@ -1119,6 +1155,8 @@ export function runStageChain(
       notes: result.notes,
       ...(result.regions ? { regions: result.regions } : {}),
       ...(result.holes ? { holes: result.holes } : {}),
+      ...(result.pieces ? { pieces: result.pieces } : {}),
+      ...(result.spots ? { spots: result.spots } : {}),
       ...(result.chart ? { chart: result.chart } : {}),
     });
     mesh = result.mesh;

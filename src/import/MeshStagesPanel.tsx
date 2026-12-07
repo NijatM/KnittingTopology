@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type {
   ImportedMeshData,
   ImportedMeshReport,
@@ -29,10 +29,22 @@ import {
   type StageSummary,
 } from '../mesh/stages';
 import type { MeshStageRequest, MeshStageResponse } from '../workers/mesh-stage-protocol';
+import {
+  chooseItem,
+  ITEM_TEXT,
+  lastRunSummaries as summaries,
+  nextStep,
+  stageItems,
+  type StageItem,
+  type StageItemKind,
+} from './stage-items';
 import './import.css';
 
-// Summaries are measured in this session for a produced mesh; saved projects never carry them.
-const summaries = new WeakMap<ImportedMeshData, StageSummary[]>();
+/** Actions other views (the 3D item popover) can take on the panel's recipe. */
+export interface MeshStageActions {
+  /** Choose or decline one item's fix; the stages run again at once. */
+  choose: (item: Pick<StageItem, 'stage' | 'kind' | 'index'>, fix: boolean) => void;
+}
 
 interface MeshStagesPanelProps {
   surface: SurfaceSpec;
@@ -43,6 +55,7 @@ interface MeshStagesPanelProps {
   onMarker?: (point: Vec3 | null) => void;
   /** Larger of the jersey swatch's stitch width and course height, meters, when measured. */
   swatchScaleM?: number;
+  actions?: Ref<MeshStageActions>;
 }
 type ExportFormat = 'obj' | 'ply' | 'stl' | 'json';
 const EXPORT_LABEL: Record<ExportFormat, string> = {
@@ -68,19 +81,30 @@ function measureText(m: StageSummary['measures'][number]): string {
   if (m.units === '%') return `${m.value.toLocaleString('en-US', { maximumFractionDigits: 1 })} %`;
   return `${count(m.value)} ${m.units}`;
 }
-const HOLE_STATUS: Record<string, string> = {
-  filled: 'filled',
-  kept: 'kept open',
-  'too-long': 'not filled: longer than the filler limit',
-  'not-simple': 'not filled: the loop touches itself or another loop',
-  intersecting: 'not filled: the patch would cross the surface',
+// Per-kind list wording: test id prefix, item word for labels, and the list hint.
+const ITEM_LIST: Record<StageItemKind, { id: string; word: string; hint: string }> = {
+  region: {
+    id: 'regions',
+    word: 'region',
+    hint: 'Regions found in the last run (numbers can change when earlier stages change). Untick a region to leave it unchanged.',
+  },
+  hole: {
+    id: 'holes',
+    word: 'hole',
+    hint: 'Boundary loops found in the last run (numbers can change when earlier stages change). Tick a hole to fill it or untick it to keep it open.',
+  },
+  piece: {
+    id: 'pieces',
+    word: 'piece',
+    hint: 'Pieces found in the last run, except the largest, which always stays (numbers can change when earlier stages change). Tick a piece to remove it or untick it to keep it.',
+  },
+  spot: {
+    id: 'spots',
+    word: 'spot',
+    hint: 'Non-manifold spots found in the last run (numbers can change when earlier stages change). Untick a spot to leave it unchanged.',
+  },
 };
-const REGION_STATUS: Record<string, string> = {
-  repaired: 'repaired',
-  skipped: 'left unchanged',
-  reverted: 'restored: the patch still intersected',
-  unfilled: 'restored: the hole could not be filled',
-};
+const ITEM_KINDS: readonly StageItemKind[] = ['spot', 'piece', 'region', 'hole'];
 
 /** Number input with a local draft, committing only valid values (mm shown, meters stored). */
 function NumberParam({
@@ -335,6 +359,7 @@ export default function MeshStagesPanel({
   onResult,
   onMarker,
   swatchScaleM,
+  actions,
 }: MeshStagesPanelProps) {
   const mesh = surface.mesh!;
   const chain: MeshStageChain = surface.meshStages ?? {
@@ -363,7 +388,10 @@ export default function MeshStagesPanel({
   const available = MESH_STAGE_DEFINITIONS.filter(
     (d) => !chain.stages.some((s) => s.kind === d.kind)
   );
-  const current = summaries.get(mesh);
+  const current = summaries.get(mesh),
+    items = stageItems(chain.stages, current);
+  // Per-item choices re-run the chain once the new recipe is committed.
+  const pendingRun = useRef(false);
 
   const setStages = (stages: MeshStage[]) => onRecipe({ ...chain, stages });
   const environment = chain.knitScaleM !== undefined ? { knitScaleM: chain.knitScaleM } : {};
@@ -488,6 +516,16 @@ export default function MeshStagesPanel({
     };
     started.postMessage(request);
   };
+  const choose: MeshStageActions['choose'] = (item, fix) => {
+    pendingRun.current = true;
+    setStages(chooseItem(chain.stages, item, fix));
+  };
+  useImperativeHandle(actions, () => ({ choose }));
+  useEffect(() => {
+    if (!pendingRun.current) return;
+    pendingRun.current = false;
+    if (stale) run();
+  });
   const exportStage = (index: number, format: ExportFormat) => {
     if (index < 0) return save(chain.root, -1, format);
     const current = summaries.get(mesh);
@@ -551,10 +589,6 @@ export default function MeshStagesPanel({
           const definition = stageDefinition(stage.kind),
             lastRun = current?.find((s) => s.kind === stage.kind),
             summary = !stale ? lastRun : undefined;
-          const setSkip = (skipRegions: number[]) =>
-            setStages(
-              withStage(chain.stages, { ...stage, params: { ...stage.params, skipRegions } })
-            );
           return (
             <li key={stage.kind} data-testid={`stage-${stage.kind}`}>
               <div className="stage-row">
@@ -611,43 +645,41 @@ export default function MeshStagesPanel({
                   />
                 );
               })}
-              {lastRun?.regions && lastRun.regions.length > 0 && (
-                <div className="stage-regions" data-testid={`regions-${stage.kind}`}>
-                  <p className="hint">
-                    Regions found in the last run (numbers can change when earlier stages change).
-                    Untick a region to leave it unchanged, then run the stages again.
-                  </p>
-                  <ol>
-                    {lastRun.regions.map((region, i) => {
-                      const skip = (stage.params.skipRegions as number[] | undefined) ?? [];
-                      return (
-                        <li key={i}>
+              {ITEM_KINDS.map((kind) => {
+                const own = items.filter((item) => item.stage === stage.kind && item.kind === kind);
+                if (!own.length) return null;
+                const words = ITEM_LIST[kind],
+                  text = ITEM_TEXT[kind];
+                return (
+                  <div
+                    key={kind}
+                    className="stage-regions"
+                    data-testid={`${words.id}-${stage.kind}`}
+                  >
+                    <p className="hint">
+                      {words.hint} The stages run again at once; you can also click a marker in the
+                      3D view.
+                    </p>
+                    <ol>
+                      {own.map((item) => (
+                        <li key={item.index} value={item.index + 1}>
                           <label>
                             <input
                               type="checkbox"
-                              checked={!skip.includes(i)}
+                              checked={item.fix}
                               disabled={!!busy}
-                              aria-label={`Repair region ${i + 1}`}
-                              onChange={(event) =>
-                                setSkip(
-                                  event.target.checked
-                                    ? skip.filter((x) => x !== i)
-                                    : [...skip, i].sort((a, b) => a - b)
-                                )
-                              }
+                              aria-label={`${text.fix} ${words.word} ${item.index + 1}`}
+                              onChange={(event) => choose(item, event.target.checked)}
                             />
-                            {i + 1}: {count(region.triangles)} triangles,{' '}
-                            {REGION_STATUS[region.status]}
+                            {item.index + 1}: {item.facts} · {item.outcome}
                           </label>
                           {onMarker && (
                             <button
                               type="button"
-                              aria-label={`Show region ${i + 1}`}
+                              aria-label={`Show ${words.word} ${item.index + 1}`}
                               onClick={() =>
                                 onMarker(
-                                  region.center.map(
-                                    (c, k) => c - mesh.source.centerMeters[k]
-                                  ) as Vec3
+                                  item.center.map((c, k) => c - mesh.source.centerMeters[k]) as Vec3
                                 )
                               }
                             >
@@ -655,73 +687,11 @@ export default function MeshStagesPanel({
                             </button>
                           )}
                         </li>
-                      );
-                    })}
-                  </ol>
-                </div>
-              )}
-              {lastRun?.holes && lastRun.holes.length > 0 && (
-                <div className="stage-regions" data-testid={`holes-${stage.kind}`}>
-                  <p className="hint">
-                    Boundary loops found in the last run (numbers can change when earlier stages
-                    change). Tick a hole to fill it or untick it to keep it open, then run the
-                    stages again.
-                  </p>
-                  <ol>
-                    {lastRun.holes.map((hole, i) => {
-                      const fill = (stage.params.fill as number[] | undefined) ?? [],
-                        keep = (stage.params.keep as number[] | undefined) ?? [],
-                        checked = keep.includes(i)
-                          ? false
-                          : fill.includes(i) || (hole.suggested && !keep.includes(i));
-                      const choose = (on: boolean) => {
-                        const without = (list: number[]) => list.filter((x) => x !== i),
-                          add = (list: number[]) => [...without(list), i].sort((a, b) => a - b);
-                        setStages(
-                          withStage(chain.stages, {
-                            ...stage,
-                            params: {
-                              ...stage.params,
-                              fill: on ? add(fill) : without(fill),
-                              keep: on ? without(keep) : add(keep),
-                            },
-                          })
-                        );
-                      };
-                      return (
-                        <li key={i}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={!!busy}
-                              aria-label={`Fill hole ${i + 1}`}
-                              onChange={(event) => choose(event.target.checked)}
-                            />
-                            {i + 1}: {count(hole.vertices)} vertices, diameter{' '}
-                            {hole.diameterIsBound ? '≤ ' : ''}
-                            {millimeters(hole.diameterM)}, perimeter {millimeters(hole.perimeterM)}
-                            {hole.suggested ? ' · fill suggested' : ''} · {HOLE_STATUS[hole.status]}
-                          </label>
-                          {onMarker && (
-                            <button
-                              type="button"
-                              aria-label={`Show hole ${i + 1}`}
-                              onClick={() =>
-                                onMarker(
-                                  hole.center.map((c, k) => c - mesh.source.centerMeters[k]) as Vec3
-                                )
-                              }
-                            >
-                              Show
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </div>
-              )}
+                      ))}
+                    </ol>
+                  </div>
+                );
+              })}
               {stage.kind === 'chart' && lastRun?.chart && (
                 <ChartChoices
                   chart={lastRun.chart}
@@ -816,6 +786,20 @@ export default function MeshStagesPanel({
             ? 'The current mesh is the recorded result of this recipe.'
             : 'No processing stages: the current mesh is the stage-0 root.'}
       </p>
+      {!busy &&
+        (() => {
+          const next = nextStep({
+            stages: chain.stages,
+            stale,
+            ...(chain.knitScaleM !== undefined ? { knitScaleM: chain.knitScaleM } : {}),
+            mapped: surface.mapping === 'rectangular-obj-uv-v1',
+          });
+          return next ? (
+            <p className="hint stage-next" data-testid="next-step">
+              {next}
+            </p>
+          ) : null;
+        })()}
       <div className="import-actions">
         <button type="button" disabled={!!busy || !stale} onClick={() => run()}>
           Run stages

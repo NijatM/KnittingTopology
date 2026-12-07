@@ -340,3 +340,53 @@
   align-items: center;
   gap: 5px;
 }
+.item-popover {
+  position: absolute;
+  z-index: 6;
+  width: 270px;
+  padding: 10px 12px;
+  background: #121212f5;
+  border: 1px solid var(--border, #3a3a3a);
+  box-shadow: 0 8px 30px #0005;
+  color: var(--fg, #d2d2d2);
+  font-size: 11px;
+}
+.item-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.item-popover-head button {
+  background: none;
+  border: none;
+  color: var(--dim, #858585);
+  font-size: 15px;
+  cursor: pointer;
+}
+.item-popover small {
+  color: var(--dim, #858585);
+}
+.item-popover p {
+  margin: 6px 0;
+}
+.item-popover-choices {
+  display: flex;
+  gap: 6px;
+}
+.item-popover-choices button {
+  flex: 1;
+  padding: 5px 8px;
+  background: var(--field, #151515);
+  border: 1px solid var(--border, #3a3a3a);
+  color: var(--fg, #d2d2d2);
+  cursor: pointer;
+}
+.item-popover-choices button[aria-pressed='true'] {
+  border-color: var(--warn, #cba16b);
+  color: var(--warn, #cba16b);
+}
+.stage-next {
+  border-left: 2px solid var(--warn, #cba16b);
+  padding-left: 8px;
+}

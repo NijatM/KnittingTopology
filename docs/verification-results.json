@@ -7,27 +7,27 @@
   "unit_tests": {
     "command": "npm run check",
     "result": "pass",
-    "passed": 1559,
-    "files": 63,
+    "passed": 1565,
+    "files": 64,
     "runtime": "local Node; macOS arm64",
-    "note": "Includes tests/mesh (analysis regression against the v1 reference, tolerant parsers, decimation, repair, holes, chart, cleanup, remesh, annotations) and tests/knit/quad-mesh. Synthetic fixtures only."
+    "note": "Includes tests/mesh (analysis regression against the v1 reference, tolerant parsers, decimation, repair, holes, chart, cleanup, remesh, annotations) and tests/knit/quad-mesh; tests/import/stage-items (per-item fix choices and next step). Synthetic fixtures only."
   },
   "production_build": {
     "command": "npm run build",
     "result": "pass",
     "base": "/KnittingTopology/",
-    "initial_js_kb": 961.26,
-    "initial_js_gzip_kb": 314.32,
-    "lazy_viewer_js_kb": 586.43,
-    "lazy_viewer_js_gzip_kb": 148.33,
+    "initial_js_kb": 968.33,
+    "initial_js_gzip_kb": 316.82,
+    "lazy_viewer_js_kb": 587.34,
+    "lazy_viewer_js_gzip_kb": 148.64,
     "shaping_schedule_worker_js_kb": 30.3,
     "transfer_plan_worker_js_kb": 23.4,
     "knit_worker_js_kb": 191.05,
-    "generation_worker_js_kb": 199.01,
-    "import_worker_js_kb": 134.09,
-    "mesh_stage_worker_js_kb": 116.21,
+    "generation_worker_js_kb": 200.7,
+    "import_worker_js_kb": 135.77,
+    "mesh_stage_worker_js_kb": 118.13,
     "cut_worker_js_kb": 32.61,
-    "warning": "Initial JavaScript exceeds the existing configured 750 kB warning (831.12 kB at the 2026-11-09 record; 961.26 kB now, mainly mesh-stage definitions and repair, chart, cleanup and remesh code imported by the stage panel and project validation). No maximum-input performance claim."
+    "warning": "Initial JavaScript exceeds the existing configured 750 kB warning (831.12 kB at the 2026-11-09 record; 968.33 kB now, mainly mesh-stage definitions and repair, chart, cleanup and remesh code imported by the stage panel and project validation). No maximum-input performance claim."
   },
   "development_browser_tests": {
     "command": "KNITTING_BASE_URL=http://127.0.0.1:5184/KnittingTopology/ npm run test:browser -- tests/browser/sphere-domain.spec.ts",
@@ -40,9 +40,9 @@
   "production_browser_tests": {
     "command": "KNITTING_BASE_URL=http://127.0.0.1:4184/KnittingTopology/ npx playwright test --reporter=line (against npx vite preview)",
     "result": "pass",
-    "passed": 62,
-    "duration_seconds": 389,
-    "source_scope": "Full browser suite at version 0.6.0, including mesh-stages (holes, chart to generation, cleanup and remesh to chart and generation with annotated OBJ and stage report downloads) and the sphere knit test with the knit mesh OBJ download. Run before the verification entry and manifest were written."
+    "passed": 63,
+    "duration_seconds": 384,
+    "source_scope": "Full browser suite at version 0.7.0, including mesh-stages (per-item choices re-run at once; a click on a 3D item marker opens its fix choices), holes, chart to generation, cleanup and remesh, and knit mesh OBJ."
   },
   "mobile": {
     "viewport_width": 375,
@@ -52,7 +52,7 @@
   },
   "physical_or_manufacturing_validation": false,
   "remote_deployment_tested": false,
-  "milestone": "Mesh pipeline M1-M5: import, diagnosis, repair, knit-scale cleanup, holes, isotropic remesh, rectangular chart, knit-aligned mesh and annotated exports (version 0.6.0)",
+  "milestone": "Version 0.7.0: 3D pick-to-fix for mesh-stage items (holes, crossing regions, small pieces, non-manifold spots), per-item choices that re-run the stages at once, optional per-piece and per-spot lists, and a next-step line.",
   "prior_baseline_only": {
     "note": "Executed before the Learn and Cite milestone; retained as historical hardware/network evidence, not rerun against this source snapshot.",
     "production_network": {
@@ -2050,5 +2050,21 @@
       "The knit mesh assumes a planar needle x course drawing; faces with more than eight vertices are left open"
     ],
     "physical_validation": false
+  },
+  "mesh_pipeline_m6": {
+    "date": "2026-12-07",
+    "package_version": "0.7.0",
+    "display_version": "v0.7",
+    "status": "Local verification complete: 1565 unit tests (64 files), full production browser 63/63. Interface and recipe changes only; repair methods unchanged when no per-item list is given.",
+    "per_item_choices": "Holes fill/keep open, crossing regions repair/leave, small pieces remove/keep (new optional components remove/keep lists; keep wins; the largest piece always stays), non-manifold spots cut/leave (new optional nonmanifold leave list; spots are non-manifold vertices joined by edges with more than two triangles; a left spot gets no pairing and no vertex copies).",
+    "compatibility": "The new lists are optional and absent until a choice is made, so recipes saved by 0.6.0 validate and keep their signatures; validation still rejects unknown keys and unsorted lists.",
+    "interaction": "A per-item choice re-runs the chain at once. Markers at item mean vertex positions are drawn over the surface (at most 5,000; hidden while the knit program view is open); pointing names the item, a click within 14 px opens a panel at the click with facts, last outcome and the two choices; Escape closes it.",
+    "evidence": [
+      "tests/mesh/repair.test.ts (spots and leave; pieces and remove/keep)",
+      "tests/mesh/repair-stages.test.ts (optional list validation; piece report in world meters; keep choice)",
+      "tests/import/stage-items.test.ts (items, choices, next step)",
+      "tests/browser/mesh-stages.spec.ts ('clicking a 3D marker opens the item and applies its fix choice'; region and hole choices re-run at once)"
+    ],
+    "limits": "Item numbers refer to each stage input and can change when earlier stages change. Marker positions are means of item vertices and can lie away from an outer boundary or curved loop. No new repair method; alternative fix methods per item are later work."
   }
 }

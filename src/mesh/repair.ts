@@ -421,6 +421,17 @@ function dropTriangles(indices: number[], drop: (t: number) => boolean): number[
   return out;
 }
 
+export type SpotStatus = 'cut' | 'left';
+/** A non-manifold spot: non-manifold vertices joined by edges with more than two triangles. */
+export interface NonManifoldSpot {
+  /** Edges with more than two triangles. */
+  edges: number;
+  /** Non-manifold vertices (including the ends of those edges). */
+  vertices: number;
+  /** Mean position of the spot's vertices (the input frame; stages report world meters). */
+  center: [number, number, number];
+  status: SpotStatus;
+}
 export interface NonManifoldResult {
   mesh: TriMesh;
   nonManifoldEdgesBefore: number;
@@ -428,6 +439,8 @@ export interface NonManifoldResult {
   addedVertices: number;
   nonManifoldEdgesAfter: number;
   nonManifoldVerticesAfter: number;
+  /** Spots in order of their smallest vertex. */
+  spots: NonManifoldSpot[];
 }
 function nonManifoldCounts(mesh: TriMesh): { edges: number; vertices: number } {
   const count = mesh.positions.length / 3,
@@ -441,17 +454,22 @@ function nonManifoldCounts(mesh: TriMesh): { edges: number; vertices: number } {
  * angle about the edge and paired with their angular neighbours, choosing the pairing with the
  * most consistently oriented pairs, then the flattest continuation, then the first offset. Each pair stays stitched; every
  * remaining fan of triangles around a vertex then receives its own vertex copy, which also
- * separates vertices whose triangles meet only at that vertex.
+ * separates vertices whose triangles meet only at that vertex. Spots are numbered by their
+ * smallest vertex; `leave` lists spot numbers to leave unchanged (no pairing, no vertex copies).
  */
-export function cutNonManifold(mesh: TriMesh): NonManifoldResult {
+export function cutNonManifold(mesh: TriMesh, leave: readonly number[] = []): NonManifoldResult {
   const before = nonManifoldCounts(mesh),
     count = mesh.positions.length / 3,
     table = buildEdgeTable(mesh.indices, count),
     twin = manifoldTwins(mesh.indices, table),
     p = mesh.positions;
+  const { spots, spotOf } = nonManifoldSpots(mesh, table),
+    leaveSet = new Set(leave),
+    left = new Uint8Array(count);
+  for (let v = 0; v < count; v++) if (spotOf[v] >= 0 && leaveSet.has(spotOf[v])) left[v] = 1;
   for (let e = 0; e < table.a.length; e++) {
     const c = edgeCount(table, e);
-    if (c <= 2) continue;
+    if (c <= 2 || left[table.a[e]]) continue;
     const a = table.a[e],
       b = table.b[e],
       d = [0, 1, 2].map((k) => p[b * 3 + k] - p[a * 3 + k]),
@@ -512,7 +530,8 @@ export function cutNonManifold(mesh: TriMesh): NonManifoldResult {
       twin[y] = x;
     }
   }
-  const split = splitFans(mesh, twin),
+  const anyLeft = spots.some((_, i) => leaveSet.has(i)),
+    split = splitFans(mesh, twin, anyLeft ? left.map((x) => 1 - x) : undefined),
     after = nonManifoldCounts(split.mesh);
   return {
     mesh: split.mesh,
@@ -521,7 +540,44 @@ export function cutNonManifold(mesh: TriMesh): NonManifoldResult {
     addedVertices: split.added,
     nonManifoldEdgesAfter: after.edges,
     nonManifoldVerticesAfter: after.vertices,
+    spots: spots.map((s, i) => ({ ...s, status: leaveSet.has(i) ? 'left' : 'cut' })),
   };
+}
+/** Non-manifold vertices grouped through edges with more than two triangles. */
+function nonManifoldSpots(
+  mesh: TriMesh,
+  table: EdgeTable
+): { spots: Omit<NonManifoldSpot, 'status'>[]; spotOf: Int32Array } {
+  const count = mesh.positions.length / 3,
+    marked = new Uint8Array(count),
+    sets = new DisjointSets(count);
+  for (const v of nonManifoldVertexList(mesh.indices, count, table)) marked[v] = 1;
+  for (let e = 0; e < table.a.length; e++) {
+    if (edgeCount(table, e) <= 2) continue;
+    marked[table.a[e]] = marked[table.b[e]] = 1;
+    sets.union(table.a[e], table.b[e]);
+  }
+  const spotOf = new Int32Array(count).fill(-1),
+    byRoot = new Map<number, number>(),
+    spots: Omit<NonManifoldSpot, 'status'>[] = [];
+  for (let v = 0; v < count; v++) {
+    if (!marked[v]) continue;
+    const root = sets.find(v);
+    let id = byRoot.get(root);
+    if (id === undefined) {
+      id = spots.length;
+      byRoot.set(root, id);
+      spots.push({ edges: 0, vertices: 0, center: [0, 0, 0] });
+    }
+    spotOf[v] = id;
+    const s = spots[id];
+    s.vertices++;
+    for (let k = 0; k < 3; k++) s.center[k] += mesh.positions[v * 3 + k];
+  }
+  for (const s of spots) for (let k = 0; k < 3; k++) s.center[k] /= s.vertices;
+  for (let e = 0; e < table.a.length; e++)
+    if (edgeCount(table, e) > 2) spots[spotOf[table.a[e]]].edges++;
+  return { spots, spotOf };
 }
 
 export interface OrientResult {
@@ -631,18 +687,37 @@ export function orientMesh(mesh: TriMesh, flipAll: boolean): OrientResult {
   };
 }
 
+export type PieceStatus = 'removed' | 'kept';
+export interface PieceReport {
+  triangles: number;
+  areaM2: number;
+  /** Mean vertex position of the piece's triangles (the input frame; stages report world meters). */
+  center: [number, number, number];
+  /** The largest piece, which always stays. */
+  largest: boolean;
+  /** Below the area share (removal suggested). */
+  small: boolean;
+  status: PieceStatus;
+}
 export interface ComponentsResult {
   mesh: TriMesh;
   removedComponents: number;
   removedTriangles: number;
   removedAreaM2: number;
   keptComponents: number;
+  /** Pieces in order of their smallest triangle. */
+  pieces: PieceReport[];
 }
 /**
  * Remove vertex-connected components whose area is below `minFraction` of the total area. The
- * largest component (smallest label on ties) is always kept.
+ * largest component (smallest label on ties) is always kept. Pieces are numbered by their
+ * smallest triangle; `remove` and `keep` override the area rule per piece (keep wins).
  */
-export function removeSmallComponents(mesh: TriMesh, minFraction: number): ComponentsResult {
+export function removeSmallComponents(
+  mesh: TriMesh,
+  minFraction: number,
+  choices: { remove?: readonly number[]; keep?: readonly number[] } = {}
+): ComponentsResult {
   const { label, components } = triangleComponents(mesh.indices, mesh.positions.length / 3);
   const areas = components.map((list) =>
     list.reduce(
@@ -658,8 +733,11 @@ export function removeSmallComponents(mesh: TriMesh, minFraction: number): Compo
     )
   );
   const total = areas.reduce((s, a) => s + a, 0),
-    largest = areas.indexOf(Math.max(...areas, 0)),
-    remove = areas.map((a, id) => id !== largest && a < minFraction * total);
+    largest = areas.reduce((best, a, id) => (a > areas[best] ? id : best), 0),
+    small = areas.map((a, id) => id !== largest && a < minFraction * total),
+    removeSet = new Set(choices.remove ?? []),
+    keepSet = new Set(choices.keep ?? []),
+    remove = small.map((s, id) => id !== largest && !keepSet.has(id) && (removeSet.has(id) || s));
   let removedTriangles = 0,
     removedAreaM2 = 0,
     removedComponents = 0;
@@ -675,6 +753,21 @@ export function removeSmallComponents(mesh: TriMesh, minFraction: number): Compo
     removedTriangles,
     removedAreaM2,
     keptComponents: components.length - removedComponents,
+    pieces: components.map((list, id) => {
+      const center: [number, number, number] = [0, 0, 0];
+      for (const t of list)
+        for (let c = 0; c < 3; c++)
+          for (let k = 0; k < 3; k++)
+            center[k] += mesh.positions[mesh.indices[t * 3 + c] * 3 + k] / (list.length * 3);
+      return {
+        triangles: list.length,
+        areaM2: areas[id],
+        center,
+        largest: id === largest,
+        small: small[id],
+        status: remove[id] ? 'removed' : 'kept',
+      };
+    }),
   };
 }
 

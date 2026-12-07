@@ -286,6 +286,43 @@ describe('non-manifold cut and stitch', () => {
     expect(result.mesh.indices).toEqual(s.indices);
     expect(result.addedVertices).toBe(0);
   });
+  it('reports spots and leaves the chosen ones unchanged', () => {
+    // Spot 0: a fin on edge 0–2 of a sheet. Spot 1: two triangles meeting at vertex 5 only.
+    const fin: TestMesh = {
+        positions: [0, 0, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0.5, 0.5, 1],
+        indices: [0, 1, 2, 0, 2, 3, 0, 2, 4],
+      },
+      bow = moved(
+        {
+          positions: [0, 0, 0, 1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0],
+          indices: [0, 1, 2, 0, 3, 4],
+        },
+        5,
+        0,
+        0
+      ),
+      m = merge(fin, bow),
+      all = cutNonManifold(m);
+    expect(all.spots.map((s) => [s.edges, s.vertices, s.status])).toEqual([
+      [1, 2, 'cut'],
+      [0, 1, 'cut'],
+    ]);
+    expect(all.spots[0].center).toEqual([0.5, 0.5, 0]);
+    expect(all.spots[1].center).toEqual([5, 0, 0]);
+    expect(all.nonManifoldEdgesAfter + all.nonManifoldVerticesAfter).toBe(0);
+    // Leaving the fin: only the pinch vertex is copied; the fin edge stays non-manifold.
+    const keepFin = cutNonManifold(m, [0]);
+    expect(keepFin.spots.map((s) => s.status)).toEqual(['left', 'cut']);
+    expect(keepFin.addedVertices).toBe(1);
+    expect(keepFin.mesh.indices.slice(0, 9)).toEqual(fin.indices);
+    expect(keepFin.nonManifoldEdgesAfter).toBe(1);
+    // Leaving both returns the input; an empty list matches the default.
+    const none = cutNonManifold(m, [0, 1]);
+    expect(none.mesh.indices).toEqual(m.indices);
+    expect(none.addedVertices).toBe(0);
+    expect(cutNonManifold(m, []).mesh).toEqual(all.mesh);
+    expect(cutNonManifold(m, [7]).mesh).toEqual(all.mesh);
+  });
   it('splits by fans only where the pairing separates them', () => {
     const g = grid(3),
       table = buildEdgeTable(g.indices, g.positions.length / 3),
@@ -360,6 +397,26 @@ describe('small components', () => {
     expect(result.removedAreaM2).toBeCloseTo(0.00005, 12);
     expect(result.mesh.indices.length).toBe(big.indices.length);
     expect(removeSmallComponents(big, 1).removedComponents).toBe(0);
+  });
+  it('reports pieces and applies per-piece choices, keep first', () => {
+    const big = sphere(10, 16),
+      speck = moved({ positions: [0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], indices: [0, 1, 2] }, 5, 0, 0),
+      sheet = moved(grid(2, 0.4), -5, 0, 0),
+      m = merge(big, speck, sheet),
+      auto = removeSmallComponents(m, 0.01);
+    expect(auto.pieces.map((p) => [p.triangles, p.largest, p.small, p.status])).toEqual([
+      [big.indices.length / 3, true, false, 'kept'],
+      [1, false, true, 'removed'],
+      [8, false, false, 'kept'],
+    ]);
+    expect(auto.pieces[1].center[0]).toBeCloseTo(5 + 0.01 / 3, 12);
+    expect(auto.pieces[1].areaM2).toBeCloseTo(0.00005, 12);
+    // Keep the speck, remove the sheet; the largest piece cannot be removed.
+    const chosen = removeSmallComponents(m, 0.01, { remove: [0, 1, 2], keep: [1] });
+    expect(chosen.pieces.map((p) => p.status)).toEqual(['kept', 'kept', 'removed']);
+    expect(chosen.removedTriangles).toBe(8);
+    expect(chosen.mesh.indices.length / 3).toBe(big.indices.length / 3 + 1);
+    expect(removeSmallComponents(m, 0.01, {}).mesh).toEqual(auto.mesh);
   });
 });
 

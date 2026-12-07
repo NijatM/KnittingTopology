@@ -85,6 +85,25 @@ describe('repair stage records', () => {
     expect(() => validateStage({ ...cross, params: { marginRings: 5, skipRegions: [] } })).toThrow(
       /\[0, 4\]/
     );
+    // Per-piece and per-spot lists are optional: absent in new records and in earlier saves.
+    const pieces = newStage('components', mesh),
+      spots = newStage('nonmanifold', mesh);
+    expect(pieces.params).toEqual({ minAreaPercent: 1 });
+    expect(spots.params).toEqual({});
+    expect(validateStage({ ...pieces, params: { minAreaPercent: 1, keep: [2] } }).params).toEqual({
+      minAreaPercent: 1,
+      keep: [2],
+    });
+    expect(validateStage({ ...spots, params: { leave: [0, 4] } }).params).toEqual({
+      leave: [0, 4],
+    });
+    expect(() => validateStage({ ...spots, params: { leave: [4, 0] } })).toThrow(
+      /strictly increasing/
+    );
+    expect(() => validateStage({ ...pieces, params: { keep: [] } })).toThrow(
+      /exactly minAreaPercent, optionally with remove, keep/
+    );
+    expect(() => validateStage({ ...spots, params: { cut: [] } })).toThrow(/optionally with leave/);
     const weld = newStage('weld', mesh);
     // Default weld tolerance: maximum extent × 1e-5; x spans 300–901 mm including the speck.
     expect(weld.params.toleranceM).toBeCloseTo(0.601 * 1e-5, 15);
@@ -121,6 +140,24 @@ describe('the recommended repair chain', () => {
     for (const s of run.summaries)
       for (const m of s.measures)
         if (m.label === 'Measured maximum deviation') expect(m.value).toBeLessThan(1e-12);
+  });
+  it('reports pieces in world meters and applies a keep choice', () => {
+    const auto = runStageChain(root, recommended(root)),
+      report = auto.summaries.find((s) => s.kind === 'components')!.pieces!;
+    expect(report.map((p) => [p.triangles, p.largest, p.small, p.status])).toEqual([
+      [64, true, false, 'kept'],
+      [1, false, true, 'removed'],
+    ]);
+    // The speck (900, 0, 0)–(901, 0, 0)–(900, 1, 0) mm, in source placement.
+    expect(report[1].center[0]).toBeCloseTo(0.9003333, 6);
+    expect(report[1].center[1]).toBeCloseTo(0.0003333, 6);
+    const stages = recommended(root).map((s) =>
+        s.kind === 'components' ? { ...s, params: { ...s.params, keep: [1] } } : s
+      ),
+      kept = runStageChain(root, stages);
+    expect(kept.summaries.find((s) => s.kind === 'components')!.pieces![1].status).toBe('kept');
+    expect(kept.mesh.indices.length / 3).toBe(65);
+    expect(auto.summaries.find((s) => s.kind === 'nonmanifold')!.spots).toEqual([]);
   });
   it('is deterministic and keeps the world placement', () => {
     const a = runStageChain(root, recommended(root)),
