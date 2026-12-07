@@ -6,6 +6,7 @@ import {
   relevantReferenceIds,
 } from '../learning/citations';
 import { REFERENCES } from '../learning/references';
+import { chainIsStale } from '../mesh/stages';
 import packageInfo from '../../package.json';
 
 export const SOFTWARE_CITATION = {
@@ -47,6 +48,18 @@ export function createCitationRecord(project: ProjectState, resultIsStale = fals
             revision: project.surface.revision,
             mapping: project.surface.mapping,
             source: project.surface.mesh?.source,
+            // Processing recipe without the stored root geometry; the raw file itself is not saved.
+            ...(project.surface.meshStages
+              ? {
+                  meshStages: {
+                    raw: project.surface.meshStages.raw ?? null,
+                    stages: project.surface.meshStages.stages,
+                    knitScaleM: project.surface.meshStages.knitScaleM ?? null,
+                    resultSignature: project.surface.meshStages.resultSignature,
+                    currentMeshIsStale: chainIsStale(project.surface.meshStages),
+                  },
+                }
+              : {}),
           }
         : project.surface,
       units: { geometry: 'm', displayedLength: 'mm', orientation: 'degrees' },

@@ -85,6 +85,11 @@ export interface SurfaceViewerProps {
     lines: { rgb: [number, number, number]; points: Vec3[] }[];
     selected: Vec3[][];
   } | null;
+  /** Imported-mesh defect highlights in centered meters (display only, already capped). */
+  defectOverlay?: {
+    segments: { positions: number[]; color: string }[];
+    points: { positions: number[]; color: string }[];
+  } | null;
   cutEdgeIds?: readonly string[];
   pickCutEdge?: boolean;
   onCutEdgePick?: (edgeId: string) => void;

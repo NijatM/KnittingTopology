@@ -50,7 +50,7 @@ export function validateSurface(s: SurfaceSpec): void {
       if (s.mapping !== 'rectangular-obj-uv-v1') throw new Error('Unsupported imported mapping.');
       requireRectangularUV(s.mesh);
     }
-  } else if (s.mesh !== undefined || s.mapping !== undefined) {
+  } else if (s.mesh !== undefined || s.mapping !== undefined || s.meshStages !== undefined) {
     throw new Error('Analytic surfaces cannot contain imported mesh data or mapping flags.');
   }
 }

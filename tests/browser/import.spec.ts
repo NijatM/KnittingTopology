@@ -174,7 +174,7 @@ test('invalid files, cancelled reading, cancelled worker delivery and obsolete r
   const input = page.getByLabel('Import surface file', { exact: true });
   await input.setInputFiles('tests/fixtures/import/invalid.obj');
   await page.getByRole('button', { name: 'Import as mm', exact: true }).click();
-  await expect(page.locator('.import-error')).toContainText('out of range');
+  await expect(page.locator('.import-error')).toContainText('no readable triangle');
   expect((await saved(page)).project.graph).toEqual(before.graph);
   await input.setInputFiles('tests/fixtures/import/offset-plane.obj');
   await page.getByRole('button', { name: 'Import as mm', exact: true }).click();

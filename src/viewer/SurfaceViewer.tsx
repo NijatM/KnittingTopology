@@ -1237,6 +1237,12 @@ export default function SurfaceViewer(props: SurfaceViewerProps) {
         pointsObject(state.selectionGroup, draft.flat(), '#d09a4e', 8);
       }
     }
+    if (props.defectOverlay) {
+      for (const layer of props.defectOverlay.segments)
+        lineSegments(state.selectionGroup, layer.positions, layer.color);
+      for (const layer of props.defectOverlay.points)
+        pointsObject(state.selectionGroup, layer.positions, layer.color, 7);
+    }
     if (props.marker) pointsObject(state.selectionGroup, props.marker, '#f2f2f2', 8);
     // Draw selected entities after the translucent network lines, retaining
     // depth testing against the support geometry and unchanged coordinates.
@@ -1263,6 +1269,7 @@ export default function SurfaceViewer(props: SurfaceViewerProps) {
     props.graphEdit,
     props.patchLines,
     props.zoneLines,
+    props.defectOverlay,
   ]);
 
   const editing = !!props.graphEdit;

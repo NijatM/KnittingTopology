@@ -8,6 +8,8 @@ import { structuresForKey, type Structure } from '../../knit/structures';
 import { SOURCE } from '../../knit/rasterize';
 import { bmpBytes, grammarJson } from '../../knit/files';
 import { knitReport } from '../../knit/report';
+import { knitMesh, knitMeshObj } from '../../knit/quad-mesh';
+import { SOFTWARE_CITATION } from '../../adapters/citations';
 import {
   CALIBRATION_FIELDS,
   MEASUREMENT_STATES,
@@ -728,6 +730,25 @@ export default function KnitPanel(props: Props) {
             >
               Report TXT
             </button>
+            {program.shape && (
+              <button
+                type="button"
+                onClick={() => {
+                  const mesh = props.surface.kind === 'mesh' ? props.surface.mesh : undefined;
+                  download(
+                    knitMeshObj(knitMesh(program.shape!), {
+                      application: `Knitting Topology v${SOFTWARE_CITATION.version}`,
+                      title: `${props.projectName}${shownPiece ? `, patch ${shownPiece.label}` : ''}`,
+                      ...(mesh ? { source: { ...mesh.source } } : {}),
+                    }),
+                    `${pieceFile}-knit-mesh.obj`,
+                    'model/obj'
+                  );
+                }}
+              >
+                Knit mesh OBJ
+              </button>
+            )}
           </div>
         </>
       )}

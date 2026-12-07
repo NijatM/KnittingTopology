@@ -144,7 +144,7 @@ function validateMappedCoarse(graph: PatternGraph, surface: SurfaceSpec): Diagno
     coarsePatches: [],
     provenance: graph.provenance,
   };
-  for (const diagnostic of validateGraph(coarseGraph, surface))
+  for (const diagnostic of validateGraph(coarseGraph, surface, { coarseLayout: true }))
     if (diagnostic.severity === 'error')
       diagnostics.push({
         ...diagnostic,
@@ -196,7 +196,15 @@ function validateMappedCoarse(graph: PatternGraph, surface: SurfaceSpec): Diagno
   return diagnostics;
 }
 
-export function validateGraph(graph: PatternGraph, surface: SurfaceSpec): Diagnostic[] {
+export function validateGraph(
+  graph: PatternGraph,
+  surface: SurfaceSpec,
+  /**
+   * Mapped coarse layout cells: their straight-line 3D polygons are not fabricated faces and may
+   * join corners that a chart seam identifies, so only their normalized-UV checks apply.
+   */
+  options: { coarseLayout?: boolean } = {}
+): Diagnostic[] {
   validateSurface(surface);
   const d: Diagnostic[] = [],
     scale = surface.size,
@@ -328,10 +336,13 @@ export function validateGraph(graph: PatternGraph, surface: SurfaceSpec): Diagno
       av = areaVector(p),
       m = mean(p),
       normal = surface.kind === 'cube' ? m : surfaceNormal(surface, m, c.patch);
-    if (norm(av) <= areaTol) degenerate.push(c.id);
+    if (options.coarseLayout && mapped) {
+      // Normalized-UV orientation and corner checks below still apply.
+    } else if (norm(av) <= areaTol) degenerate.push(c.id);
     else if (dot(av, normal) <= areaTol * (surface.kind === 'cube' ? scale : 1)) flipped.push(c.id);
     // A quad must have a consistently signed Jacobian at each corner in its mean tangent plane.
     if (
+      !(options.coarseLayout && mapped) &&
       p.length === 4 &&
       p.some(
         (v, i) =>

@@ -420,6 +420,11 @@ test('sphere knit program from a pole-to-pole cut: short rows, poles, seam and b
   expect(text).toMatch(/Loops per needle \(needle 1 first\): \d+/);
   expect(text).toMatch(/^ {2}start side: pass 1, \d+ loops/m);
   expect(text).toContain('Yarn jumps: 0.');
+  // Knit-aligned mesh: one vertex per loop, quads where regular, other cells grouped.
+  const knitMesh = new TextDecoder().decode(await downloadOf(page, 'Knit mesh OBJ'));
+  expect(knitMesh).toContain('# Method: knit-loop-faces/v1;');
+  expect(knitMesh).toMatch(/^# Faces: [1-9]\d* quads, /m);
+  expect(knitMesh).toMatch(/\ng quads\nf \d+ \d+ \d+ \d+\n/);
   await page.screenshot({ path: 'tmp/qa/m4c-sphere-shape.png', fullPage: true });
   await start.selectOption('v1');
   await page.getByRole('button', { name: 'Generate shape', exact: true }).click();

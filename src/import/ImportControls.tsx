@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { MAX_IMPORT_BYTES } from './mesh';
+import { MAX_IMPORT_BYTES, MAX_IMPORTED_TRIANGLES } from './mesh';
 import type { ImportedMeshReport, MeshUnit, SurfaceSpec } from '../core/types';
 import { acceptsImportResult } from '../workers/import-protocol';
-import type { ImportRequest, ImportResponse } from '../workers/import-protocol';
+import type { ImportRequest, ImportResponse, OverLimitSource } from '../workers/import-protocol';
 import './import.css';
 
 interface ImportControlsProps {
@@ -22,6 +22,8 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [fraction, setFraction] = useState(0);
+  const [overLimit, setOverLimit] = useState<OverLimitSource | null>(null);
+  const [target, setTarget] = useState(MAX_IMPORTED_TRIANGLES);
   const active = useRef<ActiveImport | null>(null);
   const nextId = useRef(0);
   const revisionRef = useRef(revision);
@@ -47,9 +49,10 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
     setBusy(false);
     setStatus('Surface import cancelled. The current surface is unchanged.');
   };
-  const start = async () => {
+  const start = async (reduce?: number) => {
     if (!file || busy) return;
     setError('');
+    if (reduce === undefined) setOverLimit(null);
     if (!file.name.trim() || file.name.length > 255 || /[\u0000-\u001f\u007f]/.test(file.name)) {
       setError(
         'File names must contain 1–255 printable characters. Rename the file before importing.'
@@ -57,8 +60,8 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
       return;
     }
     const extension = file.name.split('.').pop()?.toLowerCase();
-    if (extension !== 'obj' && extension !== 'stl') {
-      setError('Choose an OBJ or STL file.');
+    if (extension !== 'obj' && extension !== 'stl' && extension !== 'ply') {
+      setError('Choose an OBJ, STL or PLY file.');
       return;
     }
     if (file.size > MAX_IMPORT_BYTES) {
@@ -100,7 +103,15 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
           setStatus(`Importing: ${data.stage}`);
         } else if (data.type === 'error') {
           finishError(data.message);
+        } else if (data.type === 'over-limit') {
+          worker.terminate();
+          active.current = null;
+          setBusy(false);
+          setOverLimit(data.source);
+          setTarget(MAX_IMPORTED_TRIANGLES);
+          setStatus('The source exceeds the working size. Choose a reduction target below.');
         } else if (data.type === 'result') {
+          setOverLimit(null);
           worker.terminate();
           active.current = null;
           setBusy(false);
@@ -122,6 +133,7 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
         name: file.name,
         format: extension,
         unit,
+        ...(reduce !== undefined ? { reduce: { targetTriangles: reduce } } : {}),
       };
       worker.postMessage(request, [buffer]);
     } catch (failure) {
@@ -137,7 +149,7 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
   return (
     <div className="import-controls" data-testid="import-controls">
       <div className="import-heading">
-        Import surface <span>OBJ / STL</span>
+        Import surface <span>OBJ / STL / PLY</span>
       </div>
       <p>
         <a href={`${import.meta.env.BASE_URL}examples/bent-rectangle-uv.obj`} download>
@@ -148,13 +160,14 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
         Local surface file
         <input
           type="file"
-          accept=".obj,.stl"
+          accept=".obj,.stl,.ply"
           aria-label="Import surface file"
           data-testid="import-file"
           aria-describedby={descriptionId}
           disabled={busy}
           onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
+            setOverLimit(null);
             setError('');
             setStatus('');
           }}
@@ -188,9 +201,10 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
         normalization.
       </p>
       <p>
-        Files stay in this browser. Up to {MAX_IMPORT_BYTES / 1024 / 1024} MiB; 200,000 vertices and
-        200,000 triangles. Suitable OBJ rectangle charts also support mapped generation; other
-        imports remain inspection-only.
+        Files stay in this browser. Up to {MAX_IMPORT_BYTES / 1024 / 1024} MiB and 2,000,000
+        vertices and triangles; sources above 200,000 are reduced to a working size first. Import is
+        tolerant: every deviation from the strict subset is counted in the import log. Suitable OBJ
+        rectangle charts also support mapped generation; other imports remain inspection-only.
       </p>
       <div className="import-actions">
         <button type="button" disabled={!file || busy} onClick={() => void start()}>
@@ -202,6 +216,38 @@ export default function ImportControls({ revision, onImported }: ImportControlsP
           </button>
         )}
       </div>
+      {overLimit && file && !busy && (
+        <div className="import-reduce" data-testid="import-reduce">
+          <p>
+            {overLimit.name} has {overLimit.triangles.toLocaleString('en-US')} triangles and{' '}
+            {overLimit.vertices.toLocaleString('en-US')} vertices, above the{' '}
+            {MAX_IMPORTED_TRIANGLES.toLocaleString('en-US')} working limit. Reduction (quadric error
+            metric edge collapse) changes geometry; the measured distance from the raw vertices to
+            the reduced surface is recorded. The raw mesh stays in this session only.
+          </p>
+          <label className="import-unit-label">
+            Target triangles
+            <input
+              type="number"
+              min={4}
+              max={MAX_IMPORTED_TRIANGLES}
+              step={1}
+              value={target}
+              aria-label="Reduction target triangles"
+              onChange={(event) => setTarget(Number(event.target.value))}
+            />
+          </label>
+          <div className="import-actions">
+            <button
+              type="button"
+              disabled={!Number.isInteger(target) || target < 4 || target > MAX_IMPORTED_TRIANGLES}
+              onClick={() => void start(target)}
+            >
+              Reduce and import as {unit}
+            </button>
+          </div>
+        </div>
+      )}
       {busy && <progress max={1} value={fraction} aria-label="Surface import progress" />}
       <p className="import-status" role="status" aria-live="polite">
         {status}

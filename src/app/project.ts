@@ -11,6 +11,7 @@ import { evaluateSurface, validateSurface } from '../core/surfaces';
 import { surfacePatchCount } from '../core/sphere-domain';
 import { mappedAttachmentMatches } from '../core/diagnostics';
 import { validateImportedMesh } from '../import/mesh';
+import { validateMeshStageChain } from '../mesh/stages';
 import { createCitationRecord } from '../adapters/citations';
 import { validateKnitSettings } from '../knit/settings';
 import { validateSwatches } from '../knit/gauge';
@@ -63,6 +64,7 @@ export function geometryChange(state: ProjectState, change: Partial<SurfaceSpec>
   if (surface.kind !== 'mesh') {
     delete surface.mesh;
     delete surface.mapping;
+    delete surface.meshStages;
   }
   validateSurface(surface);
   return {
@@ -88,7 +90,12 @@ export function scientificSignature(
   const data = JSON.stringify({
     surface:
       input.surface.kind === 'mesh' && input.surface.mesh
-        ? { ...input.surface, mesh: importedMeshFingerprint(input.surface.mesh) }
+        ? {
+            ...input.surface,
+            mesh: importedMeshFingerprint(input.surface.mesh),
+            // The processing recipe does not change the generation input; only `mesh` does.
+            meshStages: undefined,
+          }
         : input.surface,
     parameters: input.parameters,
     guides: input.guides,
@@ -112,6 +119,7 @@ function importedMeshFingerprint(mesh: NonNullable<SurfaceSpec['mesh']>): string
     Object.isFrozen(mesh.source) &&
     Object.isFrozen(mesh.source.centerMeters) &&
     Object.isFrozen(mesh.source.notes) &&
+    (!mesh.source.importLog || Object.isFrozen(mesh.source.importLog)) &&
     (!mesh.uvs || Object.isFrozen(mesh.uvs));
   const cached = immutable ? meshFingerprints.get(mesh) : undefined;
   if (cached) return cached;
@@ -126,6 +134,10 @@ export function freezeImportedMesh(mesh: NonNullable<SurfaceSpec['mesh']>): void
   if (mesh.uvs) Object.freeze(mesh.uvs);
   Object.freeze(mesh.source.centerMeters);
   Object.freeze(mesh.source.notes);
+  if (mesh.source.importLog) {
+    mesh.source.importLog.forEach((entry) => Object.freeze(entry));
+    Object.freeze(mesh.source.importLog);
+  }
   Object.freeze(mesh.source);
   Object.freeze(mesh);
 }
@@ -355,6 +367,15 @@ export function parseProject(contents: string): ProjectState {
   if (surface.kind === 'mesh') {
     surface.mesh = validateImportedMesh(surface.mesh);
     freezeImportedMesh(surface.mesh as NonNullable<SurfaceSpec['mesh']>);
+    if (surface.meshStages !== undefined) {
+      const mesh = surface.mesh as NonNullable<SurfaceSpec['mesh']>,
+        chain = validateMeshStageChain(surface.meshStages, mesh, validateImportedMesh);
+      // An empty recipe reproduces the root: share one frozen object instead of two copies.
+      if (chain.stages.length === 0 && JSON.stringify(chain.root) === JSON.stringify(mesh))
+        chain.root = mesh;
+      else freezeImportedMesh(chain.root);
+      surface.meshStages = chain;
+    }
     if (
       surface.mapping !== 'rectangular-obj-uv-v1' &&
       (state.graph !== null || !Array.isArray(state.guides) || state.guides.length !== 0)
@@ -457,9 +478,9 @@ function trimHistory(states: ProjectState[]): ProjectState[] {
       ...(graph
         ? [{ resource: graph, cost: graph.nodes.length + graph.edges.length + graph.cells.length }]
         : []),
-      ...(mesh
-        ? [{ resource: mesh, cost: mesh.positions.length / 3 + mesh.indices.length / 3 }]
-        : []),
+      ...[mesh, state.surface.meshStages?.root]
+        .filter((m, i, list): m is NonNullable<typeof m> => !!m && list.indexOf(m) === i)
+        .map((m) => ({ resource: m, cost: m.positions.length / 3 + m.indices.length / 3 })),
       ...(knitGraph ? [{ resource: knitGraph, cost: graphCost(knitGraph) }] : []),
       // Patch stages count as one resource per layout.
       ...(patches?.patches.some((p) => p.graph)

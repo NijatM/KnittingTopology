@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
+import { chartMadeByStage } from '../mesh/stages';
 import type { ImportedMeshReport, SurfaceSpec, Vec3 } from '../core/types';
+import { DEFECT_LAYERS, MAX_OVERLAY_ELEMENTS, type DefectLayer } from './defect-overlay';
+import { IMPORT_LOG_LABELS } from './import-log';
 import type { ViewerSelection } from '../viewer/types';
 import './import.css';
 
@@ -7,6 +10,8 @@ interface MeshInspectorProps {
   surface: SurfaceSpec;
   report: ImportedMeshReport;
   selection: ViewerSelection | null;
+  defectLayers: ReadonlySet<DefectLayer>;
+  onDefectLayers: (layers: Set<DefectLayer>) => void;
 }
 const quantity = (value: number) => {
   if (!Number.isFinite(value)) return 'Unavailable';
@@ -28,20 +33,36 @@ function Metric({ label, value, units }: { label: string; value: ReactNode; unit
   );
 }
 
-export default function MeshInspector({ surface, report, selection }: MeshInspectorProps) {
+export default function MeshInspector({
+  surface,
+  report,
+  selection,
+  defectLayers,
+  onDefectLayers,
+}: MeshInspectorProps) {
   const mesh = surface.mesh;
   if (surface.kind !== 'mesh' || !mesh) return null;
   const { statistics: stats } = report;
-  const mapped = surface.mapping === 'rectangular-obj-uv-v1';
+  const mapped = surface.mapping === 'rectangular-obj-uv-v1',
+    byStage = chartMadeByStage(mesh, surface.meshStages);
   const triangleText = selection?.kind === 'triangle' ? selection.id.replace(/^triangle:/, '') : '';
   const triangle = /^\d+$/.test(triangleText) ? Number(triangleText) : -1;
   const hasTriangle =
     Number.isSafeInteger(triangle) && triangle >= 0 && triangle < mesh.indices.length / 3;
   const triangleNodes = hasTriangle ? mesh.indices.slice(triangle * 3, triangle * 3 + 3) : [];
+  const family = mesh.source.format.startsWith('ply')
+    ? 'PLY'
+    : mesh.source.format === 'obj'
+      ? 'OBJ'
+      : 'STL';
   const formatReference =
-    mesh.source.format === 'obj'
+    family === 'OBJ'
       ? 'https://www.loc.gov/preservation/digital/formats/fdd/fdd000507.shtml'
-      : 'https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml';
+      : family === 'STL'
+        ? 'https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml'
+        : 'https://paulbourke.net/dataformats/ply/';
+  const staged = !!surface.meshStages && surface.meshStages.root !== mesh;
+  const defects = report.defects;
 
   return (
     <section
@@ -51,20 +72,26 @@ export default function MeshInspector({ surface, report, selection }: MeshInspec
     >
       <div className="inspector-title">
         <span className="eyebrow">
-          {mapped ? 'IMPORTED / SUPPLIED UV CHART' : 'IMPORTED / INSPECTION ONLY'}
+          {mapped
+            ? byStage
+              ? 'IMPORTED / CHART STAGE'
+              : 'IMPORTED / SUPPLIED UV CHART'
+            : 'IMPORTED / INSPECTION ONLY'}
         </span>
         <h2>Triangle surface</h2>
         <p>
           Mesh connectivity and geometric measurements.{' '}
           {mapped
-            ? 'A tolerance-screened supplied rectangular OBJ chart is enabled for mapped network generation.'
+            ? byStage
+              ? 'A tolerance-screened rectangular chart from the chart stage is enabled for mapped network generation.'
+              : 'A tolerance-screened supplied rectangular OBJ chart is enabled for mapped network generation.'
             : 'This surface has no enabled mapping for network generation.'}
         </p>
       </div>
 
       {report.uvMapping && (
         <section className="mesh-explanation" data-testid="uv-mapping-status">
-          <h3>Supplied rectangular UV chart</h3>
+          <h3>{byStage ? 'Chart-stage rectangular UV chart' : 'Supplied rectangular UV chart'}</h3>
           <p>{report.uvMapping.reason}</p>
           {report.uvMapping.status === 'ready' && (
             <>
@@ -116,9 +143,13 @@ export default function MeshInspector({ surface, report, selection }: MeshInspec
         <div>
           <dt>Recorded indexing</dt>
           <dd>
-            {mesh.source.indexing === 'obj-indices'
-              ? 'Declared OBJ indices'
-              : 'STL exact-coordinate welding'}
+            {staged
+              ? 'Processed by mesh stages (indices no longer follow the file)'
+              : mesh.source.indexing === 'obj-indices'
+                ? 'Declared OBJ indices'
+                : mesh.source.indexing === 'ply-indices'
+                  ? 'Declared PLY vertex indices'
+                  : 'STL exact-coordinate welding'}
           </dd>
         </div>
         <div>
@@ -133,8 +164,33 @@ export default function MeshInspector({ surface, report, selection }: MeshInspec
         authenticate the original file. Measurements are recomputed from stored geometry.
       </p>
       <a className="mesh-format-link" href={formatReference} target="_blank" rel="noreferrer">
-        Library of Congress: {mesh.source.format === 'obj' ? 'OBJ' : 'STL'} format reference ↗
+        {family === 'PLY' ? 'Paul Bourke: PLY' : `Library of Congress: ${family}`} format reference
+        ↗
       </a>
+      <details
+        className="mesh-source-notes"
+        data-testid="import-log"
+        open={!!mesh.source.importLog}
+      >
+        <summary>
+          Import log (
+          {mesh.source.importLog
+            ? `${mesh.source.importLog.reduce((s, e) => s + e.count, 0).toLocaleString('en-US')} deviations`
+            : 'no deviations from the strict subset'}
+          )
+        </summary>
+        {mesh.source.importLog ? (
+          <ul>
+            {mesh.source.importLog.map((entry) => (
+              <li key={entry.code}>
+                {IMPORT_LOG_LABELS[entry.code]}: {count(entry.count)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>The file was read inside the strict v1 subset.</p>
+        )}
+      </details>
       {mesh.source.notes.length > 0 && (
         <details className="mesh-source-notes">
           <summary>Stored import notes ({mesh.source.notes.length}; provenance unverified)</summary>
@@ -177,7 +233,8 @@ export default function MeshInspector({ surface, report, selection }: MeshInspec
           <p className="mesh-explanation">
             Algebraic sum for eligible closed, consistently oriented triangle incidence. The sign
             follows winding; disconnected shells may cancel. This does not establish an enclosed
-            solid or physical material volume, and intersections are not tested.
+            solid or physical material volume; detected self-intersections do not change
+            eligibility.
           </p>
         </>
       ) : (
@@ -210,9 +267,54 @@ export default function MeshInspector({ surface, report, selection }: MeshInspec
         Isolated vertices are counted separately from used-vertex components, but included in Euler
         V − E + F. Repeated-index collapsed triangles are retained in the raw triangle count but
         excluded from incidence edges, links and F. Their used vertices remain in the component
-        graph, possibly as singleton components. These counts do not establish genus or detect
-        arbitrary triangle self-intersections.
+        graph, possibly as singleton components. These counts do not establish genus.
+        Self-intersections are detected separately (see Diagnostic evidence) for triangle pairs that
+        share no vertex index or identical vertex position.
       </p>
+
+      {defects && (
+        <>
+          <h3 className="subheading">
+            Highlighted defects <i />
+          </h3>
+          <fieldset className="defect-layers" data-testid="defect-layers">
+            <legend>Show in the viewer (detections; nothing is repaired)</legend>
+            {DEFECT_LAYERS.map((layer) => {
+              const total = layer.count(defects);
+              return (
+                <label key={layer.key}>
+                  <input
+                    type="checkbox"
+                    checked={defectLayers.has(layer.key)}
+                    disabled={total === 0}
+                    onChange={(event) => {
+                      const next = new Set(defectLayers);
+                      if (event.target.checked) next.add(layer.key);
+                      else next.delete(layer.key);
+                      onDefectLayers(next);
+                    }}
+                  />
+                  <i style={{ background: layer.color }} aria-hidden="true" />
+                  {layer.label} <small>{count(total)}</small>
+                  {total > MAX_OVERLAY_ELEMENTS && defectLayers.has(layer.key) && (
+                    <small> (first {count(MAX_OVERLAY_ELEMENTS)} shown)</small>
+                  )}
+                </label>
+              );
+            })}
+          </fieldset>
+          <p className="mesh-explanation">
+            Near-coincident pairs: distinct used vertices within{' '}
+            {quantity(defects.nearCoincident.toleranceM * 1000)} mm (maximum extent × 1e-5)
+            {defects.nearCoincident.truncated ? '; the search reached its work bound' : ''}.
+            Boundary curves: {count(defects.boundaryCurves.length)}
+            {defects.boundaryCurves.length
+              ? ` (longest ${quantity(defects.boundaryCurves[0].lengthM * 1000)} mm)`
+              : ''}
+            . Components: {count(defects.components.length)}.
+          </p>
+        </>
+      )}
 
       <h3 className="subheading">
         Selected triangle <i />

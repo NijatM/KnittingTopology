@@ -192,3 +192,151 @@
     min-height: 38px;
   }
 }
+.import-reduce {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--warn, #cba16b);
+}
+.import-reduce input[type='number'],
+.mesh-stages input[type='number'],
+.mesh-stages select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px;
+  background: var(--field, #151515);
+  border: 1px solid var(--border, #3a3a3a);
+  color: var(--fg, #d2d2d2);
+  font: inherit;
+  font-size: 9px;
+}
+.mesh-stages .hint,
+.mesh-stages p {
+  font-size: 8px;
+  line-height: 1.8;
+  color: var(--dim, #858585);
+  overflow-wrap: anywhere;
+}
+.stage-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.stage-list > li {
+  padding: 8px 0;
+  border-top: 1px dashed var(--border, #3a3a3a);
+}
+.stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--fg, #d2d2d2);
+}
+.stage-row small {
+  color: var(--dim, #858585);
+}
+.stage-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-param {
+  display: block;
+  margin: 6px 0;
+  font-size: 9px;
+  color: var(--dim, #858585);
+}
+.stage-summary {
+  margin: 6px 0;
+  padding-left: 14px;
+  font-size: 8px;
+  line-height: 1.7;
+  color: var(--fg, #d2d2d2);
+}
+.stage-exports {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.mesh-stages button,
+.import-reduce button {
+  padding: 4px 7px;
+  background: var(--panel, #101010);
+  border: 1px solid var(--border, #3a3a3a);
+  color: var(--fg, #d2d2d2);
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+.mesh-stages button:disabled,
+.import-reduce button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stage-add {
+  display: flex;
+  gap: 6px;
+  align-items: end;
+}
+.stage-state.stale {
+  color: var(--warn, #cba16b);
+}
+.mesh-stages progress {
+  width: 100%;
+}
+.defect-layers {
+  margin: 6px 0;
+  padding: 6px;
+  border: 1px solid var(--border, #3a3a3a);
+}
+.defect-layers legend {
+  font-size: 8px;
+  color: var(--dim, #858585);
+}
+.defect-layers label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+  font-size: 9px;
+  color: var(--fg, #d2d2d2);
+}
+.defect-layers label i {
+  width: 8px;
+  height: 8px;
+  display: inline-block;
+}
+.defect-layers small {
+  color: var(--dim, #858585);
+}
+.stage-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-recommended {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+}
+.stage-regions ol {
+  margin: 4px 0;
+  padding-left: 16px;
+  font-size: 8px;
+  color: var(--fg, #d2d2d2);
+}
+.stage-regions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 3px 0;
+}
+.stage-regions label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}

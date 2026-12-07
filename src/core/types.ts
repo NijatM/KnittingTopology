@@ -12,13 +12,42 @@ export interface ImportedMeshData {
   uvs?: number[];
   source: {
     name: string;
-    format: 'obj' | 'stl-ascii' | 'stl-binary';
+    format: MeshSourceFormat;
     unit: MeshUnit;
     scaleToMeters: number;
     centerMeters: Vec3;
-    indexing: 'obj-indices' | 'stl-exact-weld';
+    indexing: 'obj-indices' | 'stl-exact-weld' | 'ply-indices';
     notes: string[];
+    /** Counted deviations from the strict v1 subset, in fixed vocabulary order; absent when none. */
+    importLog?: ImportLogEntry[];
   };
+}
+export type MeshSourceFormat = 'obj' | 'stl-ascii' | 'stl-binary' | 'ply-ascii' | 'ply-binary';
+export type ImportLogCode =
+  | 'invalid-utf8-replaced'
+  | 'text-separators-normalized'
+  | 'obj-line-continuations-joined'
+  | 'obj-statements-ignored'
+  | 'obj-vertex-weights-ignored'
+  | 'obj-vertex-colors-ignored'
+  | 'obj-forward-references-resolved'
+  | 'ply-elements-ignored'
+  | 'ply-properties-ignored'
+  | 'stl-binary-count-recovered'
+  | 'stl-binary-trailing-bytes-ignored'
+  | 'stl-structure-tolerated'
+  | 'stl-solids-merged'
+  | 'stl-invalid-normals-ignored'
+  | 'stl-lines-ignored'
+  | 'invalid-vertices-dropped'
+  | 'faces-dropped-invalid-reference'
+  | 'faces-dropped-too-few-vertices'
+  | 'facets-dropped-nonfinite'
+  | 'faces-repeated-vertices-collapsed'
+  | 'polygons-fallback-triangulated';
+export interface ImportLogEntry {
+  code: ImportLogCode;
+  count: number;
 }
 export interface ImportedMeshReport {
   uvMapping?: RectangularUVReport;
@@ -46,6 +75,46 @@ export interface ImportedMeshReport {
     signedVolumeM3: number | null;
   };
   diagnostics: Diagnostic[];
+  /** Session-only per-element detections for display; never serialized or trusted on restore. */
+  defects?: MeshDefects;
+}
+/** Element lists use declared vertex and triangle indices; edge lists are flat (a, b) pairs, a < b. */
+export interface MeshDefects {
+  boundaryEdges: Uint32Array;
+  nonManifoldEdges: Uint32Array;
+  inconsistentEdges: Uint32Array;
+  nonManifoldVertices: Uint32Array;
+  isolatedVertices: Uint32Array;
+  /** Includes collapsed repeated-index triangles. */
+  degenerateTriangles: Uint32Array;
+  collapsedTriangles: Uint32Array;
+  /** Occurrences after the first of each unordered index triple. */
+  duplicateTriangles: Uint32Array;
+  /** Connected components of boundary edges, longest first. */
+  boundaryCurves: { edges: number; lengthM: number }[];
+  /** Used-vertex components labelled by smallest vertex index; triangles counted by first vertex. */
+  components: { vertices: number; triangles: number; areaM2: number }[];
+  nearCoincident: NearCoincidentVertices;
+  selfIntersections: SelfIntersectingTriangles;
+}
+export interface SelfIntersectingTriangles {
+  /** Intersecting pairs of triangles that share no vertex; a lower bound when `truncated`. */
+  pairCount: number;
+  /** First pairs, flat (t, u), t < u, capped for display. */
+  pairs: Uint32Array;
+  /** Sorted triangles in a listed pair. */
+  triangles: Uint32Array;
+  truncated: boolean;
+}
+export interface NearCoincidentVertices {
+  toleranceM: number;
+  /** Exact unless `truncated`, then a lower bound. */
+  pairCount: number;
+  /** Distinct used vertices in at least one pair. */
+  vertices: number;
+  /** First pairs in vertex order, flat (a, b), a < b; capped for display. */
+  pairs: Uint32Array;
+  truncated: boolean;
 }
 export interface RectangularUVReport {
   status: 'ready' | 'unavailable';
@@ -76,6 +145,59 @@ export interface SurfaceSpec {
   mesh?: ImportedMeshData;
   /** User-supplied OBJ chart, revalidated before use; never an automatic unwrap. */
   mapping?: 'rectangular-obj-uv-v1';
+  /** Imported meshes only: stage-0 root, processing recipe and provenance of `mesh`. */
+  meshStages?: MeshStageChain;
+}
+
+/** Processing stage kinds in their enforced canonical order: repairs, knit-scale steps, reduction, chart. */
+export type MeshStageKind =
+  | 'weld'
+  | 'sew'
+  | 'clean'
+  | 'nonmanifold'
+  | 'orient'
+  | 'components'
+  | 'selfintersect'
+  | 'cleanup'
+  | 'holes'
+  | 'remesh'
+  | 'reduce'
+  | 'chart';
+/** Stage parameter values: numbers (lengths in meters), switches, or sorted index lists. */
+export type MeshStageParam = number | boolean | number[];
+export interface MeshStage {
+  kind: MeshStageKind;
+  enabled: boolean;
+  /** Validated per kind; exact keys. */
+  params: Record<string, MeshStageParam>;
+  methodVersion: string;
+}
+/** An over-limit source reduced before stage 0; the raw mesh itself is session-only. */
+export interface MeshRawSource {
+  name: string;
+  bytes: number;
+  vertices: number;
+  triangles: number;
+  /** Lower-case hexadecimal SHA-256 of the file bytes. */
+  sha256: string;
+  reduction: { targetTriangles: number; method: string };
+  /** Measured distance from used raw vertices to the reduced surface, meters. */
+  measuredMaxDeviationM: number;
+  measuredRmsDeviationM: number;
+}
+export interface MeshStageChain {
+  version: 1;
+  root: ImportedMeshData;
+  raw?: MeshRawSource;
+  /** Canonical kind order; each kind at most once. */
+  stages: MeshStage[];
+  /**
+   * User-set knit scale (meters, about one loop) for gauge-dependent stages; absent means unset and
+   * those stages suggest nothing. Part of the recipe signature only while such a stage is present.
+   */
+  knitScaleM?: number;
+  /** Recipe signature (root and stages) that produced `surface.mesh`; a mismatch means stale. */
+  resultSignature: string;
 }
 
 export interface SurfaceAttachment {

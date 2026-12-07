@@ -93,8 +93,9 @@ function prepare(input: ImportedMeshData, context?: GenerationContext): Cache {
   let result: Cache;
   try {
     const mesh = validateImportedMesh(input);
-    if (mesh.source.format !== 'obj')
-      fail('A supplied rectangular chart requires OBJ texture coordinates.');
+    // UVs come from OBJ texture coordinates or a chart stage; STL and PLY files supply none.
+    if (!mesh.uvs && mesh.source.format !== 'obj')
+      fail('A rectangular chart requires OBJ texture coordinates or a chart stage.');
     if (!mesh.uvs || mesh.uvs.length !== (mesh.positions.length / 3) * 2)
       fail(
         'Complete, single-valued OBJ UV coordinates are unavailable (missing coordinates or a seam).'
@@ -295,7 +296,7 @@ function prepare(input: ImportedMeshData, context?: GenerationContext): Cache {
       report: {
         status: 'ready',
         reason:
-          'A single positively oriented rectangular OBJ chart passes the documented floating-point checks.',
+          'A single positively oriented rectangular UV chart passes the documented floating-point checks.',
         boundsMin,
         boundsMax,
         uvArea,

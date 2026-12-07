@@ -26,6 +26,8 @@ Mapped validation checks UV cell orientation/Jacobians, rectangle boundary cover
 
 The supported strategy is **Surface patch network**, with the six existing graph families and project coarse presets. The standalone N-sided laboratory remains plane-only. Certain integer-density/operator combinations can fail existing planar checks: the Nested/Ambo case with coarse strip counts [3,1,1,1] is an explicit fail-closed regression. A failure preserves the previous accepted result; it is not replaced by an invalid network.
 
+Coarse layout cells are checked in normalized UV (orientation and corner Jacobians); their straight-line 3D polygons are not tested for area or orientation, because chart corners on a cut can share one 3D point. Final cells keep every 3D check.
+
 A mapped edge is limited to 1024 stored path samples, with at most two million samples across final and coarse graphs. Coarse edges use the same per-edge bound. Very fine support triangulations may exceed these limits even at coarse network density; simplify the support first. The normal base-cell, subdivision, import and project-size bounds also apply.
 
 Project JSON retains raw UVs, the mapping convention, graph identities/paths and guide triangle attachments. Chart and graph checks, including any supplied coarse complex and ordered patch corners, are repeated on load; a saved mapping flag is not a certificate. Shared immutable geometry supports cached content fingerprints for freshness, while worker clones produce the same signature. History accounts for both the support mesh and generated graphs. Original analytic projects and inspection-only imported projects remain readable. Method records and BibTeX exports select the mapping reference only for this mapped mode.

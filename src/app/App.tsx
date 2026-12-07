@@ -18,6 +18,8 @@ import type {
 import type {
   AnalyticSurfaceKind,
   ImportedMeshReport,
+  MeshStageChain,
+  Vec3,
   SurfaceSpec,
   Diagnostic,
   GuideSample,
@@ -64,6 +66,9 @@ import { createCitationRecord, SOFTWARE_CITATION } from '../adapters/citations';
 import { referencesBibtex, relevantReferenceIds } from '../learning/citations';
 import ImportControls from '../import/ImportControls';
 import MeshInspector from '../import/MeshInspector';
+import MeshStagesPanel from '../import/MeshStagesPanel';
+import { chartMadeByStage } from '../mesh/stages';
+import { buildDefectOverlay, type DefectLayer } from '../import/defect-overlay';
 import { seedMeshReport, useMeshReport } from '../import/useMeshReport';
 import KnitControls from './knit/KnitControls';
 import { useKnitBuild } from './knit/useKnitBuild';
@@ -313,6 +318,14 @@ function Metric({ label, value, unit }: { label: string; value: string | number;
     </div>
   );
 }
+/** Knit scale offered by "Use swatch": the larger jersey loop dimension, when measured. */
+function swatchScale(
+  swatches: readonly { structure: string; stitchWidth: number; courseHeight: number }[]
+): number | undefined {
+  const jersey = swatches.find((s) => s.structure === 'jersey'),
+    scale = jersey && Math.max(jersey.stitchWidth, jersey.courseHeight);
+  return scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
+}
 function formatLength(value: number): string {
   return (value * 1000).toFixed(value < 0.01 ? 2 : 1);
 }
@@ -335,6 +348,21 @@ export default function App() {
   const mapped = imported && project.surface.mapping === 'rectangular-obj-uv-v1';
   const inspectionOnly = imported && !mapped;
   const meshInspection = useMeshReport(project.surface);
+  const [defectLayers, setDefectLayers] = useState<Set<DefectLayer>>(() => new Set());
+  // A repair-region marker belongs to one current mesh; a new mesh clears it.
+  const [stageMarker, setStageMarker] = useState<{ mesh: unknown; point: Vec3 } | null>(null);
+  const stagePoint =
+    stageMarker && stageMarker.mesh === project.surface.mesh ? stageMarker.point : null;
+  const defectOverlay = useMemo(
+    () =>
+      project.surface.kind === 'mesh' &&
+      project.surface.mesh &&
+      meshInspection.report?.defects &&
+      defectLayers.size
+        ? buildDefectOverlay(project.surface.mesh, meshInspection.report.defects, defectLayers)
+        : null,
+    [project.surface, meshInspection.report, defectLayers]
+  );
   const [nameDraft, setNameDraft] = useState(project.name);
   useEffect(() => setNameDraft(project.name), [project.name]);
   const [cacheNotice, setCacheNotice] = useState(
@@ -872,6 +900,14 @@ export default function App() {
     viewer.current = handle;
   }, []);
   const viewerError = useCallback((message: string) => setError(message), []);
+  const changeMeshStages = useCallback(
+    (meshStages: MeshStageChain) => {
+      const current = projectRef.current;
+      if (current.surface.kind !== 'mesh' || !current.surface.mesh) return;
+      commit({ ...current, surface: { ...current.surface, meshStages } }, 'surface:meshStages');
+    },
+    [commit]
+  );
   const acceptImportedSurface = useCallback(
     (surface: SurfaceSpec, report: ImportedMeshReport, inputRevision: number) => {
       const current = projectRef.current;
@@ -912,7 +948,9 @@ export default function App() {
         showCoarse: false,
       }));
       setStatus(
-        `${surface.mesh.source.name} imported${surface.mapping ? ' with a supplied rectangular UV chart. Generate to create a network' : ' for inspection'}. Undo restores your previous surface.`
+        surface.meshStages?.stages.length
+          ? `Mesh stages applied to ${surface.mesh.source.name}${surface.mapping ? '; the supplied rectangular UV chart remains eligible' : ''}. Undo restores the previous mesh.`
+          : `${surface.mesh.source.name} imported${surface.mapping ? ' with a supplied rectangular UV chart. Generate to create a network' : ' for inspection'}. Undo restores your previous surface.`
       );
       setTab('measures');
       return true;
@@ -1116,10 +1154,22 @@ export default function App() {
               />
             )}
             <details className="surface-import">
-              <summary>Import OBJ / STL</summary>
+              <summary>Import OBJ / STL / PLY</summary>
               <ImportControls revision={project.revision} onImported={acceptImportedSurface} />
             </details>
           </section>
+          {imported && project.surface.mesh && (
+            <MeshStagesPanel
+              surface={project.surface}
+              revision={project.revision}
+              onRecipe={changeMeshStages}
+              onResult={acceptImportedSurface}
+              onMarker={(point) =>
+                setStageMarker(point ? { mesh: project.surface.mesh, point } : null)
+              }
+              swatchScaleM={swatchScale(swatches)}
+            />
+          )}
           {!inspectionOnly && (
             <>
               <section className="control-section">
@@ -1526,12 +1576,13 @@ export default function App() {
             >
               <SurfaceViewer
                 surface={project.surface}
+                defectOverlay={defectOverlay}
                 graph={project.graph}
                 guides={project.guides}
                 options={inspectionView}
                 knitInspection={inspectingKnit && !!knitProgram?.shape}
                 selection={knitHoverSelection ?? selection}
-                marker={knitMarker}
+                marker={knitMarker ?? stagePoint}
                 cutEdgeIds={cutEdgeIds}
                 pickCutEdge={cutJob.closed && pickingCutEdge}
                 onCutEdgePick={(id) => {
@@ -1592,7 +1643,9 @@ export default function App() {
               <span className="eyebrow">
                 {imported
                   ? mapped
-                    ? 'SUPPLIED OBJ UV CHART'
+                    ? chartMadeByStage(project.surface.mesh!, project.surface.meshStages)
+                      ? 'CHART-STAGE UV CHART'
+                      : 'SUPPLIED OBJ UV CHART'
                     : 'IMPORTED TRIANGLE MESH'
                   : displayParameters.strategy === 'n-sided-patch'
                     ? `${displayParameters.patchSides}-SIDED PATCH`
@@ -1883,6 +1936,8 @@ export default function App() {
                   surface={project.surface}
                   report={meshInspection.report}
                   selection={selection}
+                  defectLayers={defectLayers}
+                  onDefectLayers={setDefectLayers}
                 />
               ) : (
                 <p role="status">{meshInspection.error || 'Analyzing imported surface…'}</p>

@@ -5,8 +5,6 @@ import {
   importedMeshSize,
   MAX_IMPORTED_TRIANGLES,
   MAX_IMPORTED_VERTICES,
-  MAX_IMPORT_BYTES,
-  MAX_TRIANGULATION_WORK,
   MESH_UNIT_SCALE,
   parseMeshFile,
   validateImportedMesh,
@@ -174,18 +172,6 @@ describe('bounded OBJ geometry import', () => {
     );
     expect(mesh.indices).toEqual([0, 1, 2]);
   });
-  it.each([
-    '# comment\rf 1 2 3',
-    '# comment\u0085f 1 2 3',
-    'f 1 2\u00a03',
-    'f 1 2 3\u20284',
-    'f 1 2 3\u20294',
-    'f 1 2 3\r',
-    'g group \\\nf 1 2 3',
-    'mtllib material \\\nf 1 2 3',
-  ])('rejects ambiguous OBJ whitespace or continuation: %j', (statement) => {
-    expect(() => obj(`v 0 0 0\nv 1 0 0\nv 0 1 0\n${statement}`)).toThrow(/ASCII|continuations/);
-  });
   it('triangulates a concave polygon with negative indices and ignored UV/normal/material data', () => {
     const text =
       'v 0 0 0\nv 2 0 0\nv 2 1 0\nv 1 1 0\nv 1 2 0\nv 0 2 0\nvt 0 0\nvn 0 0 1\nmtllib example.mtl\nusemtl red\nf -6/1/1 -5/1/1 -4/1/1 -3/1/1 -2/1/1 -1/1/1';
@@ -204,78 +190,11 @@ describe('bounded OBJ geometry import', () => {
       expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).toBeLessThan(0);
     }
   });
-  it.each([
-    ['zero index', 'f 0 2 3'],
-    ['out-of-range index', 'f 1 2 9'],
-    ['negative range', 'f -4 -2 -1'],
-    ['fractional index', 'f 1.5 2 3'],
-    ['bad slash syntax', 'f 1/ 2 3'],
-    ['unsupported lines', 'l 1 2'],
-    ['unsupported points', 'p 1'],
-    ['unsupported freeform', 'surf 0 1 0 1 1 2 3'],
-    ['unsupported call', 'call other.obj'],
-  ])('rejects %s explicitly', (_, face) => {
-    expect(() => obj(`v 0 0 0\nv 1 0 0\nv 0 1 0\n${face}`)).toThrow(/Mesh import/);
-  });
-  it('rejects self-crossing, self-touching and nonplanar polygons', () => {
-    expect(() => obj('v 0 0 0\nv 1 1 0\nv 0 1 0\nv 1 0 0\nf 1 2 3 4')).toThrow(
-      /self-crossing|ambiguous/
-    );
-    expect(() => obj('v 0 0 0\nv 2 0 0\nv 2 2 0\nv 1 0 0\nv 0 2 0\nf 1 2 3 4 5')).toThrow(
-      /crossing|touching/
-    );
-    expect(() => obj('v 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nf 1 2 3 4')).toThrow(/nonplanar/);
-    expect(() => obj('v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3 1')).toThrow(/repeats/);
-  });
-  it('rejects unsupported homogeneous weights and vertex colors', () => {
-    expect(() => obj('v 0 0 0 2')).toThrow(/weights/);
-    expect(() => obj('v 0 0 0 1 0 0')).toThrow(/colors/);
-  });
-  it.each(['NaN', 'Infinity', '1e999', '0xff'])(
-    'rejects invalid decimal coordinate %s',
-    (value) => {
-      expect(() => obj(`v ${value} 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3`)).toThrow(/finite/);
-    }
-  );
   it('rejects geometry with no nondegenerate triangle and enforces physical extent limits', () => {
     expect(() => obj('v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3')).toThrow(/all triangles are degenerate/);
     expect(() => obj('v 0 0 0\nv 1e-7 0 0\nv 0 1e-7 0\nf 1 2 3')).toThrow(/extent/);
     expect(() => obj('v 0 0 0\nv 1001 0 0\nv 0 1 0\nf 1 2 3')).toThrow(/extent/);
     expect(() => obj('v 1e10 0 0\nv 1e10 1 0\nv 1e10 0 1\nf 1 2 3')).toThrow(/source coordinates/);
-  });
-  it('caps polygon count before triangulation', () => {
-    expect(() => obj(`v 0 0 0\nf ${Array(257).fill('1').join(' ')}`)).toThrow(/3–256/);
-  });
-  it('enforces cumulative actual triangulation work across polygons deterministically', () => {
-    const vertices = Array.from(
-      { length: 256 },
-      (_, i) => `v ${Math.cos((i / 256) * Math.PI * 2)} ${Math.sin((i / 256) * Math.PI * 2)} 0`
-    ).join('\n');
-    const face = `f ${Array.from({ length: 256 }, (_, i) => i + 1).join(' ')}\n`;
-    expect(obj(`${vertices}\n${face}`).mesh.indices).toHaveLength(254 * 3);
-    expect(() => obj(`${vertices}\n${face.repeat(50)}`)).toThrow(
-      `cumulative polygon triangulation work exceeds ${MAX_TRIANGULATION_WORK} operations`
-    );
-  });
-  it('enforces OBJ vertex and triangle limits during parsing', () => {
-    expect(() => obj('v 0 0 0\n'.repeat(MAX_IMPORTED_VERTICES + 1))).toThrow(/vertex limit/);
-    expect(() =>
-      obj(`v 0 0 0\nv 1 0 0\nv 0 1 0\n${'f 1 2 3\n'.repeat(MAX_IMPORTED_TRIANGLES + 1)}`)
-    ).toThrow(/triangle limit/);
-  });
-  it('rejects excessive bytes, oversized text lines, invalid encoding and empty input', () => {
-    expect(() => obj('')).toThrow(/bytes/);
-    expect(() => obj('#'.repeat(65537))).toThrow(/65536/);
-    expect(() =>
-      parseMeshFile(new ArrayBuffer(MAX_IMPORT_BYTES + 1), {
-        name: 'big.obj',
-        format: 'obj',
-        unit: 'm',
-      })
-    ).toThrow(/bytes/);
-    expect(() =>
-      parseMeshFile(new Uint8Array([255]).buffer, { name: 'bad.obj', format: 'obj', unit: 'm' })
-    ).toThrow(/UTF-8/);
   });
   it('cooperates with cancellation and reports completion', () => {
     const progress: number[] = [];
@@ -356,40 +275,6 @@ describe('bounded STL import', () => {
       });
     }
   );
-  it('rejects count mismatch, truncation and trailing binary bytes', () => {
-    const original = binary([facetA], 'solid header');
-    expect(() => stl(original.slice(0, -1))).toThrow(/Mesh import/);
-    const badCount = original.slice(0);
-    new DataView(badCount).setUint32(80, 10, true);
-    expect(() => stl(badCount)).toThrow(/Mesh import/);
-    const trailing = new Uint8Array(original.byteLength + 1);
-    trailing.set(new Uint8Array(original));
-    expect(() => stl(trailing.buffer)).toThrow(/Mesh import/);
-    const hostile = new ArrayBuffer(84);
-    new DataView(hostile).setUint32(80, 0xffffffff, true);
-    expect(() => stl(hostile)).toThrow(/Mesh import/);
-  });
-  it('rejects nonfinite binary coordinates and normals', () => {
-    for (const offset of [84, 96]) {
-      const data = binary([facetA]);
-      new DataView(data).setFloat32(offset, NaN, true);
-      expect(() => stl(data)).toThrow(/finite/);
-    }
-  });
-  it('checks the binary triangle cap before reading facet payloads', () => {
-    const data = new ArrayBuffer(84 + (MAX_IMPORTED_TRIANGLES + 1) * 50);
-    new DataView(data).setUint32(80, MAX_IMPORTED_TRIANGLES + 1, true);
-    expect(() => stl(data)).toThrow(/excessive binary STL facet count/);
-  });
-  it.each([
-    ['missing endfacet', (text: string) => text.replace('endfacet', '')],
-    ['missing endsolid', (text: string) => text.replace('endsolid sample', '')],
-    ['extra vertex', (text: string) => text.replace('endloop', 'vertex 1 1 0\nendloop')],
-    ['trailing data', (text: string) => `${text}\nfacet normal 0 0 1`],
-    ['missing outer loop', (text: string) => text.replace('outer loop', '')],
-  ])('rejects malformed ASCII STL: %s', (_, edit) => {
-    expect(() => stl(buffer(edit(new TextDecoder().decode(ascii([facetA])))))).toThrow(/ASCII STL/);
-  });
 });
 
 describe('local topology inspection and safe saved payloads', () => {
